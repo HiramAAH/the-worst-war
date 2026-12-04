@@ -1,0 +1,12 @@
+ANCHO, ALTO = 1280, 720
+FPS_MAX = 144
+
+FOV_BASE = 84.0      # bodycam: lente angular
+FOV_VM = 64.0        # campo de vision del arma en primera persona
+SENSIBILIDAD = 0.0021
+
+MILITARES, NARCOS = 0, 1
+NOMBRE_EQUIPO = {MILITARES: "MILITARES", NARCOS: "NARCOS"}
+COLOR_EQUIPO = {MILITARES: (150, 210, 120), NARCOS: (240, 120, 90)}
+
+GRAVEDAD = 9.8
