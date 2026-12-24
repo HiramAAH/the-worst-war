@@ -31,12 +31,15 @@ uniform float u_linterna;
 uniform int u_nluces;
 uniform vec4 u_luz_pos[8];
 uniform vec3 u_luz_color[8];
+uniform float u_niebla_mov;   // modo terror: niebla a jirones y cielo plano
+uniform float u_t;
 
 vec3 cielo_base(vec3 d) {
     // gradiente horizonte -> cenit + resplandor del sol (sin disco ni nubes): tambien es el color de la niebla
     float y = d.y;
     vec3 hor = u_niebla_color;
     vec3 zen = u_cielo * mix(vec3(0.30, 0.42, 0.85), vec3(0.42, 0.52, 0.95), u_dia);
+    zen = mix(zen, hor, u_niebla_mov);
     float t = pow(clamp(y, 0.0, 1.0), 0.5);
     vec3 c = mix(hor, zen, t);
     c *= 1.0 - 0.12 * clamp(-y * 4.0, 0.0, 1.0);
@@ -45,7 +48,7 @@ vec3 cielo_base(vec3 d) {
     float sobre = smoothstep(-0.25, 0.05, s.y);
     float banda = 1.0 - t;
     vec3 glow = u_sol_color * (0.10 * pow(mu, 3.0) * (0.4 + banda) + 0.45 * pow(mu, 24.0) + 0.6 * pow(mu, 300.0));
-    c += glow * mix(0.18, 1.0, u_dia) * sobre;
+    c += glow * mix(0.18, 1.0, u_dia) * sobre * (1.0 - 0.9 * u_niebla_mov);
     return c;
 }
 """
@@ -125,9 +128,22 @@ vec3 sombrear(vec3 base_srgb, vec3 n, vec3 p, float emis) {
     }
     vec3 c = mix(base * luz + spec, base * u_emis_k, emis);
     // niebla: el exponente extra compensa que la mezcla en espacio lineal se ve mas densa que en sRGB
-    float f = 1.0 - exp(-pow(dist * u_niebla_dens, 1.4));
+    float dens = u_niebla_dens;
+    vec3 nieb = cielo_base(-v);
+    if (u_niebla_mov > 0.0) {
+        vec3 q = p * 0.11 + vec3(u_t * 0.07, 0.0, u_t * 0.045);
+        float nz = sin(q.x * 1.7 + sin(q.z * 1.3 + u_t * 0.05)) * sin(q.z * 1.9 + q.y * 0.8 + sin(q.x * 0.9));
+        dens *= 1.0 + 0.32 * nz * u_niebla_mov;
+        dens *= 1.0 + 0.3 * u_niebla_mov * clamp(1.0 - p.y / 6.0, 0.0, 1.0);
+        if (u_linterna > 0.0) {
+            float cdl = dot(-v, u_cam_dir);
+            nieb += vec3(1.0, 0.92, 0.75) * smoothstep(0.80, 0.985, cdl) * 0.09 * u_linterna
+                  * min(dist, 14.0) / 14.0 * u_niebla_mov;
+        }
+    }
+    float f = 1.0 - exp(-pow(dist * dens, 1.4));
     f = pow(clamp(f, 0.0, 1.0), 1.7);
-    return mix(c, cielo_base(-v), f * (1.0 - 0.6 * emis));
+    return mix(c, nieb, f * (1.0 - 0.6 * emis));
 }
 """
 
@@ -268,6 +284,7 @@ FS_CIELO = """
 uniform mat4 u_inv_vp;
 uniform float u_tiempo;
 uniform float u_nubes;
+uniform float u_astros;
 uniform sampler2D u_ruido;
 in vec2 v_ndc;
 out vec4 f_color;
@@ -338,7 +355,9 @@ void main() {
             col = mix(col, nube, a_nub);
         }
     }
-    col += (astro + est) * (1.0 - a_nub * 0.92);
+    col += (astro + est) * (1.0 - a_nub * 0.92) * u_astros;
+    if (u_linterna > 0.0 && u_niebla_mov > 0.0)
+        col += vec3(1.0, 0.92, 0.75) * smoothstep(0.80, 0.985, dot(d, u_cam_dir)) * 0.09 * u_linterna;
     f_color = vec4(col, 1.0);
 }
 """
@@ -444,6 +463,8 @@ uniform float u_flash;
 uniform float u_estatica;
 uniform float u_distorsion;
 uniform float u_grano;
+uniform float u_terror;
+uniform float u_interferencia;
 uniform vec2 u_res;
 in vec2 v_uv;
 out vec4 f_color;
@@ -467,6 +488,13 @@ void main() {
     vec2 cz = c / (1.0 + k * 0.7);
     if (u_gas > 0.0)
         cz += vec2(sin(c.y * 9.0 + u_tiempo * 2.3), cos(c.x * 7.0 + u_tiempo * 1.7)) * 0.006 * u_gas;
+    if (u_interferencia > 0.0) {
+        // la imagen se desgarra en franjas horizontales
+        float h = hash(vec2(floor(v_uv.y * 70.0), floor(u_tiempo * 16.0)));
+        if (h > 1.0 - 0.3 * u_interferencia)
+            cz.x += (h - 0.5) * 0.12 * u_interferencia;
+        cz.y += (hash(vec2(floor(u_tiempo * 9.0), 3.7)) - 0.5) * 0.01 * u_interferencia * u_interferencia;
+    }
     vec3 col;
     col.r = muestra(cz, k * 1.05).r;
     col.g = muestra(cz, k).g;
@@ -491,6 +519,21 @@ void main() {
     col *= 0.965 + 0.035 * sin(v_uv.y * u_res.y * 1.1 + u_tiempo * 9.0);
     float r = length(c);
     col *= smoothstep(1.6, 0.45, r);
+    if (u_terror > 0.0) {
+        // terror: casi sin color, tono enfermizo, sombras aplastadas y vineta pesada
+        float l2 = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(col, vec3(l2) * vec3(1.03, 1.0, 0.9), 0.6 * u_terror);
+        col = mix(col, col * col * 1.35, 0.3 * u_terror);
+        col *= mix(1.0, smoothstep(1.3, 0.2, r), 0.6 * u_terror);
+        col += (hash(v_uv * u_res * 0.5 + fract(u_tiempo * 3.1) * 37.0) - 0.5) * 0.06 * u_terror;
+    }
+    if (u_interferencia > 0.0) {
+        float lineas = 0.5 + 0.5 * sin(v_uv.y * u_res.y * 0.9 - u_tiempo * 40.0);
+        float parpadeo = step(0.6, hash(vec2(floor(u_tiempo * 12.0), 9.1)));
+        float s2 = hash(floor(v_uv * u_res / 3.0) + floor(u_tiempo * 50.0));
+        col = mix(col, vec3(s2), 0.18 * u_interferencia * (0.4 + 0.6 * parpadeo));
+        col *= 1.0 - 0.18 * u_interferencia * lineas;
+    }
     col = mix(col, vec3(0.42, 0.0, 0.0), clamp(u_dano, 0.0, 1.0) * smoothstep(0.2, 1.25, r));
     col += u_flash;
     if (u_estatica > 0.0) {
@@ -837,6 +880,7 @@ class Renderizador:
             "u_niebla_color": t3(niebla), "u_cielo": t3(_lin(cielo)), "u_dia": dia,
             "u_niebla_dens": float(e["niebla_dens"]), "u_linterna": float(e["linterna"]),
             "u_nluces": int(e["nluces"]), "u_emis_k": float(e.get("emisivo", 3.2)),
+            "u_niebla_mov": float(e.get("niebla_mov", 0.0)), "u_t": tiempo,
             "u_sombra": 3, "u_suelo": 4,
             "u_sombra_par": (1.0 / SOMBRA_RES, 1.0 + 1.2 * (1.0 - dia), fuerza, 0.06),
             "u_suelo_par": self.suelo_par,
@@ -875,8 +919,10 @@ class Renderizador:
         self._instancias(self.buf_part, self.vao_part, e.get("opacas"))
         # cielo: solo donde no hay geometria (profundidad == 1)
         pc = self.p_cielo
-        for k in ("u_cam_pos", "u_sol_dir", "u_sol_color", "u_niebla_color", "u_cielo", "u_dia"):
+        for k in ("u_cam_pos", "u_sol_dir", "u_sol_color", "u_niebla_color", "u_cielo", "u_dia", "u_niebla_mov",
+                  "u_t", "u_linterna", "u_cam_dir"):
             self._u(pc, k, L[k])
+        self._u(pc, "u_astros", float(e.get("astros", 1.0)))
         self._matriz(pc, "u_inv_vp", np.linalg.inv(np.asarray(e["vp"], dtype="f8")))
         self._u(pc, "u_tiempo", tiempo)
         self._u(pc, "u_nubes", float(e.get("nubes", 0.55)))

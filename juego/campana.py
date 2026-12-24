@@ -84,13 +84,9 @@ def aplicar_hora(n, hora):
 
 # ------------------------------------------------------------------ guardado
 def cargar_progreso():
-    try:
-        with open(RUTA_GUARDADO, encoding="utf-8") as f:
-            d = json.load(f)
-        return dict(desbloqueada=int(d.get("desbloqueada", 0)), completadas=dict(d.get("completadas", {})),
-                    dificultad=int(d.get("dificultad", 1)), alebrijes=sorted(set(d.get("alebrijes", []))))
-    except (OSError, ValueError, TypeError):
-        return dict(desbloqueada=0, completadas={}, dificultad=1, alebrijes=[])
+    """Progreso de la campana del perfil activo (o uno vacio si se juega sin perfil)."""
+    from . import perfiles
+    return perfiles.progreso_campana()
 
 
 # easter egg: diez alebrijes tallados por el papa de Mateo, escondidos a lo largo de la campana
@@ -99,11 +95,8 @@ COLORES_ALEBRIJE = [(0.95, 0.3, 0.5), (0.2, 0.7, 0.95), (1.0, 0.8, 0.1), (0.4, 0
 
 
 def guardar_progreso(prog):
-    try:
-        with open(RUTA_GUARDADO, "w", encoding="utf-8") as f:
-            json.dump(prog, f, ensure_ascii=False, indent=1)
-    except OSError:
-        pass
+    from . import perfiles
+    perfiles.guardar_campana(prog)
 
 
 def fabrica_mapa(clave):

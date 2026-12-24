@@ -138,7 +138,8 @@ class PartidaApocalipsis(Partida):
         inicio = ad.get("inicio") or self.nivel.militares
         x, z, yaw = random.choice(inicio)
         j = Soldado(MILITARES, x, z, yaw, "Sobreviviente", "fusilero", "militar")
-        vestir(j, apariencia_civil(random.choice(["hombre", "mujer"])))
+        self.sexo_j = random.choice(["hombre", "mujer"])
+        vestir(j, apariencia_civil(self.sexo_j))
         j.armas = [Arma(ARMAS["manos"]), Arma(ARMAS["cuchillo_cocina"])]
         j.idx_arma = 1
         j.frag = 0
@@ -226,6 +227,121 @@ class PartidaApocalipsis(Partida):
         # una primera poblacion lejos del jugador
         for _ in range(int(self.densidad * 0.6)):
             self._generar_zombie(r_min=35, r_max=110, visible_ok=False)
+
+    # =============================================================== guardado
+    def puede_guardar(self):
+        j = self.jugador
+        return (not self.preview and j.vivo and not self.terminada and self.estado == "jugando"
+                and self.dormir is None and self.rescate_estado != "hecho")
+
+    def exportar(self):
+        """Estado del mundo y del sobreviviente en un dict serializable a JSON."""
+        j = self.jugador
+        x, z, yaw = j.x, j.z, j.yaw
+        if j.vehiculo is not None:
+            v = j.vehiculo
+            x, z = v.x + math.cos(v.yaw) * 2.6, v.z - math.sin(v.yaw) * 2.6
+        armas = [[a.tipo.clave, int(a.cargador), int(a.reserva)] for a in j.armas]
+        return dict(
+            version=1, fecha=__import__("time").strftime("%Y-%m-%d %H:%M"),
+            config=dict(densidad=int(self.config.get("densidad", 1)), dif_ap=int(self.config.get("dif_ap", 1))),
+            reloj=float(self.reloj), dia=int(self.dia), t_partida=float(self.t_partida),
+            hambre=float(self.hambre), sed=float(self.sed), energia=float(self.energia),
+            resistencia=float(self.resistencia), infeccion=dict(self.infeccion) if self.infeccion else None,
+            inv=dict(self.inv), mun=dict(self.mun), matados=int(self.matados), registrados=sorted(self.registrados),
+            secretos=[bool(sc["hecho"]) for sc in self.secretos], calaveritas=int(self.calaveritas),
+            maniqui=dict(self.maniqui) if self.maniqui else None,
+            rescate_estado=self.rescate_estado, t_rescate=float(self.t_rescate),
+            t_heli_evento=float(self.t_heli_evento), t_horda=float(self.t_horda), linterna=bool(self.linterna),
+            stats=dict(self.stats),
+            jugador=dict(x=float(x), z=float(z), yaw=float(yaw), vida=float(j.vida), sangrado=float(j.sangrado),
+                         vendas=int(j.vendas), armas=armas, idx_arma=int(j.idx_arma), sexo=self.sexo_j),
+            vehiculos=[dict(x=float(v.x), z=float(v.z), yaw=float(v.yaw), gasolina=float(getattr(v, "gasolina", 0.0)),
+                            vida=float(v.vida), destruido=bool(v.destruido)) for v in self.vehiculos],
+        )
+
+    def importar(self, d):
+        """Restaura una partida guardada (llamar despues de comenzar())."""
+        j = self.jugador
+        for s in list(self.narcos):
+            self._quitar(s)
+        self.reloj = float(d.get("reloj", self.reloj))
+        self.dia = int(d.get("dia", 1))
+        self.t_partida = float(d.get("t_partida", 0.0))
+        for k in ("hambre", "sed", "energia", "resistencia"):
+            setattr(self, k, float(d.get(k, getattr(self, k))))
+        self.infeccion = dict(d["infeccion"]) if d.get("infeccion") else None
+        self.inv.update({k: int(v) for k, v in d.get("inv", {}).items()})
+        self.mun = {k: int(v) for k, v in d.get("mun", {}).items()}
+        self.matados = int(d.get("matados", 0))
+        self.registrados = {int(i) for i in d.get("registrados", []) if 0 <= int(i) < len(self.contenedores)}
+        for sc, hecho in zip(self.secretos, d.get("secretos", [])):
+            sc["hecho"] = bool(hecho)
+        self.calaveritas = int(d.get("calaveritas", 0))
+        if d.get("maniqui") and self.maniqui is not None:
+            self.maniqui.update(d["maniqui"])
+        est = d.get("rescate_estado")
+        self.t_rescate = float(d.get("t_rescate", 0.0))
+        if est in ("llegando", "aterrizado"):
+            # el helicoptero vuelve a aproximarse al cargar
+            est, self.t_rescate = "llamado", 20.0
+        self.rescate_estado = est if est in (None, "llamado") else None
+        self.t_heli_evento = float(d.get("t_heli_evento", self.t_heli_evento))
+        self.t_horda = float(d.get("t_horda", self.t_horda))
+        self.linterna = bool(d.get("linterna", False))
+        for k, v in d.get("stats", {}).items():
+            self.stats[k] = v
+        dj = d.get("jugador", {})
+        if dj.get("sexo") in ("hombre", "mujer") and dj["sexo"] != self.sexo_j:
+            self.sexo_j = dj["sexo"]
+            vestir(j, apariencia_civil(self.sexo_j))
+        x, z = float(dj.get("x", j.x)), float(dj.get("z", j.z))
+        if not self.nav.es_libre(*self.nav.a_celda(x, z)):
+            # punto libre mas cercano (por si quedo dentro de un mueble o coche)
+            mejor = None
+            for r in range(1, 12):
+                for k in range(16):
+                    a = k * math.pi / 8
+                    px, pz = x + math.cos(a) * r * 0.75, z + math.sin(a) * r * 0.75
+                    if self.nav.es_libre(*self.nav.a_celda(px, pz)):
+                        mejor = (px, pz)
+                        break
+                if mejor:
+                    break
+            if mejor:
+                x, z = mejor
+        j.x, j.z = x, z
+        j.y = self.fis.altura(x, z)
+        j.yaw = float(dj.get("yaw", j.yaw))
+        j.vida = max(1.0, float(dj.get("vida", j.vida)))
+        j.sangrado = float(dj.get("sangrado", 0.0))
+        j.vendas = int(dj.get("vendas", j.vendas))
+        armas = []
+        for clave, carg, res in dj.get("armas", []):
+            if clave in ARMAS:
+                a = Arma(ARMAS[clave])
+                a.cargador, a.reserva = int(carg), int(res)
+                armas.append(a)
+        if armas:
+            j.armas = armas
+            j.idx_arma = max(0, min(len(armas) - 1, int(dj.get("idx_arma", 0))))
+        for v, dv in zip(self.vehiculos, d.get("vehiculos", [])):
+            v.x, v.z, v.yaw = float(dv["x"]), float(dv["z"]), float(dv["yaw"])
+            v.y = self.fis.altura(v.x, v.z)
+            v.vel = 0.0
+            v.gasolina = float(dv.get("gasolina", 0.0))
+            v.vida = float(dv.get("vida", v.vida))
+            if dv.get("destruido"):
+                v.destruido = True
+                v.vida = 0.0
+                v._construir(v.color, quemado=True)
+        self._luz()
+        self.campo_j = None
+        for _ in range(int(self.densidad * 0.6)):
+            self._generar_zombie(r_min=35, r_max=110, visible_ok=False)
+        self.notas = []
+        self.anunciar(f"SAN JUDAS DEL VALLE · DÍA {self.dia}", 4.0)
+        self.nota("Partida cargada. Sigues con vida... por ahora.", 5.0)
 
     # =============================================================== utilidades
     @property
@@ -623,6 +739,7 @@ class PartidaApocalipsis(Partida):
                 self.audio.reproducir("zombi", None, 1.0)
             else:
                 self.nota("Despiertas. Te sientes descansado.", 3.0)
+            self.pedir_guardado = True
 
     def _secreto(self, sc):
         j = self.jugador

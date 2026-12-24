@@ -6,6 +6,7 @@ import sys
 
 import pygame
 
+from juego import perfiles
 from juego.audio import Audio
 from juego.config import ALTO, ANCHO, FPS_MAX
 from juego.hud import Hud
@@ -19,6 +20,9 @@ from juego.apocalipsis import PartidaApocalipsis, DENSIDADES, DIFICULTADES_AP
 from juego.render import Renderizador
 from juego.hud import FILAS_MENU, MODOS, ROLES_MENU, TICKETS
 from juego.roles import ARMAS_JUGADOR, CLAVES_ARSENAL
+
+ESTADOS_MENU = ("menu", "briefing", "perfiles", "nuevo_perfil", "estadisticas", "confirmar")
+AUTOGUARDADO = 180.0     # segundos reales entre autoguardados del apocalipsis
 
 MAX_MILITARES = 48
 MAX_NARCOS = 64
@@ -35,18 +39,134 @@ class App:
         self.cfg = dict(nivel=0, militares=16, narcos=20, dificultad=1, rol="fusilero", modo="conquista", tickets=0,
                         veh_mil=2, veh_nar=3, arsenal="estandar", arma="", nombre_nivel="", desc_nivel="",
                         mision=0, dif_campana=1, densidad=1, dif_ap=1)
-        self.cfg["progreso"] = cargar_progreso()
-        self.cfg["dif_campana"] = self.cfg["progreso"].get("dificultad", 1)
-        self.cfg["mision"] = min(self.cfg["progreso"]["desbloqueada"], len(MISIONES) - 1)
         self.estado = "menu"
         self.tab = False
         self.partida = None
         self.entrada = Entrada()
-        self.preparar(0)
+        self.t_autoguardado = 0.0
+        self.aviso, self.t_aviso = "", 0.0
+        # perfiles
+        self.sel_perfil = 0
+        self.lista_perfiles = []
+        self.texto_nombre = ""
+        self.error_nombre = ""
+        self.confirmacion = None       # dict(texto, si=callable, volver=estado)
+        self.perfil_stats = None
+        self.volver_stats = "menu"
+        perfiles.migrar()
+        p = perfiles.cargar(perfiles.leer_activo()) if perfiles.leer_activo() else None
+        self._aplicar_perfil(p, preparar=False)
+        if p is None:
+            self.abrir_perfiles()
+        self._preparar_menu()
+
+    # ------------------------------------------------------------- perfiles
+    def _aplicar_perfil(self, p, preparar=True):
+        """Activa el perfil p (o ninguno) y carga su progreso y sus ajustes del menu."""
+        perfiles.usar(p)
+        c = self.cfg
+        aj = dict(p.get("ajustes", {})) if p else {}
+        claves_modo = [m[0] for m in MODOS]
+        if aj.get("modo") in claves_modo:
+            c["modo"] = aj["modo"]
+        for k, lo, hi in (("militares", 1, MAX_MILITARES), ("narcos", 1, MAX_NARCOS), ("dificultad", 0, 2),
+                          ("veh_mil", 0, MAX_VEHICULOS), ("veh_nar", 0, MAX_VEHICULOS),
+                          ("densidad", 0, len(DENSIDADES) - 1), ("dif_ap", 0, len(DIFICULTADES_AP) - 1),
+                          ("nivel", 0, 99)):
+            if isinstance(aj.get(k), int):
+                c[k] = max(lo, min(hi, aj[k]))
+        if aj.get("tickets") in TICKETS:
+            c["tickets"] = aj["tickets"]
+        if aj.get("rol") in ROLES_MENU:
+            c["rol"] = aj["rol"]
+        if aj.get("arsenal") in CLAVES_ARSENAL:
+            c["arsenal"] = aj["arsenal"]
+        if aj.get("arma") in ARMAS_JUGADOR:
+            c["arma"] = aj["arma"]
+        c["cabezones"] = bool(aj.get("cabezones", False))
+        c["terror"] = bool(aj.get("terror", False))
+        c["progreso"] = cargar_progreso()
+        c["dif_campana"] = c["progreso"].get("dificultad", 1)
+        c["mision"] = min(c["progreso"]["desbloqueada"], len(MISIONES) - 1)
+        c["perfil_nombre"] = p["nombre"] if p else ""
+        self._resumen_guardado()
+        if preparar:
+            self._preparar_menu()
+
+    def _preparar_menu(self):
+        if self.cfg["modo"] == "campana":
+            self.preparar(self.cfg["mision"])
+        else:
+            self.preparar(min(self.cfg.get("nivel", 0), len(self.niveles()) - 1))
+
+    def _resumen_guardado(self):
+        """Texto corto de la partida guardada de apocalipsis del perfil (para el menu)."""
+        g = perfiles.apocalipsis_guardado()
+        if not g:
+            self.cfg["ap_guardado"] = None
+            return
+        r = int(g.get("reloj", 0)) % 86400
+        self.cfg["ap_guardado"] = dict(dia=g.get("dia", 1), hora=f"{r // 3600:02d}:{(r % 3600) // 60:02d}",
+                                       matados=g.get("matados", 0), fecha=g.get("fecha", ""),
+                                       densidad=g.get("config", {}).get("densidad", 1),
+                                       dif_ap=g.get("config", {}).get("dif_ap", 1))
+
+    def abrir_perfiles(self):
+        self.lista_perfiles = perfiles.listar()
+        act = perfiles.ACTUAL["slug"] if perfiles.ACTUAL else ""
+        self.sel_perfil = next((i for i, q in enumerate(self.lista_perfiles) if q["slug"] == act), 0)
+        if not self.lista_perfiles:
+            self.sel_perfil = 0
+        self.estado = "perfiles"
+
+    def abrir_estadisticas(self, perfil, volver):
+        self.perfil_stats = perfil
+        self.volver_stats = volver
+        self.estado = "estadisticas"
+
+    def pedir_confirmacion(self, texto, si, volver):
+        self.confirmacion = dict(texto=texto, si=si, volver=volver)
+        self.estado = "confirmar"
+
+    def avisar(self, texto, t=2.5):
+        self.aviso, self.t_aviso = texto, t
+
+    def guardar_apocalipsis(self, nota=True):
+        pt = self.partida
+        if pt is None or getattr(pt, "modo", "") != "apocalipsis" or not pt.puede_guardar() or not perfiles.ACTUAL:
+            return False
+        ok = perfiles.guardar_apocalipsis(pt.exportar())
+        perfiles.registrar(pt, final=False)
+        self.t_autoguardado = 0.0
+        if ok and nota:
+            pt.nota("Partida guardada.", 2.5)
+        self._resumen_guardado()
+        return ok
+
+    def cerrar_partida(self):
+        """Antes de descartar la partida en curso: guarda estadisticas (y el mundo, si es apocalipsis)."""
+        pt = self.partida
+        if pt is None or pt.preview or getattr(pt, "_registrada", False):
+            return
+        if getattr(pt, "modo", "") == "apocalipsis":
+            vivo = pt.jugador.vivo and pt.estado not in ("derrota", "victoria") and pt.rescate_estado != "hecho"
+            if vivo:
+                pt.dormir = None
+                if perfiles.ACTUAL:
+                    perfiles.guardar_apocalipsis(pt.exportar())
+                perfiles.registrar(pt, final=False)
+                pt._registrada = True
+            else:
+                perfiles.registrar(pt, final=True)
+                perfiles.guardar_apocalipsis(None)
+            self._resumen_guardado()
+            return
+        perfiles.registrar(pt, final=True)
 
     def config_partida(self):
         d = self._config_base()
         d["cabezones"] = bool(self.cfg.get("cabezones", False))
+        d["terror"] = bool(self.cfg.get("terror", False))
         return d
 
     def _config_base(self):
@@ -140,6 +260,7 @@ class App:
         pygame.display.flip()
 
     def preparar(self, i, reiniciar_cuentas=False):
+        self.cerrar_partida()
         self.sel = i
         self.cfg["nivel"] = i
         self.pantalla_carga("Cargando escenario...")
@@ -181,7 +302,12 @@ class App:
         pygame.mouse.set_visible(not si)
         pygame.mouse.get_rel()
 
-    def iniciar(self, briefing=True):
+    def iniciar(self, briefing=True, continuar=False):
+        perfiles.guardar_ajustes(self.cfg)
+        guardado = perfiles.apocalipsis_guardado() if (continuar and self.cfg["modo"] == "apocalipsis") else None
+        if guardado:
+            self.cfg["densidad"] = int(guardado.get("config", {}).get("densidad", self.cfg["densidad"]))
+            self.cfg["dif_ap"] = int(guardado.get("config", {}).get("dif_ap", self.cfg["dif_ap"]))
         if not self.partida.preview or self.partida.config != self.config_partida():
             self.preparar(self.sel)
         if self.cfg["modo"] == "campana" and briefing:
@@ -189,11 +315,17 @@ class App:
             self.t_brief = 0.0
             return
         self.partida.comenzar()
+        if guardado:
+            self.pantalla_carga("Cargando partida guardada...")
+            self.partida.importar(guardado)
+            perfiles.marcar_base(self.partida)
+        self.t_autoguardado = 0.0
         self.estado = "jugando"
         self.capturar_raton(True)
 
     def ir_menu(self):
-        self.cfg["progreso"]["alebrijes"] = cargar_progreso().get("alebrijes", [])
+        self.cerrar_partida()
+        self.cfg["progreso"] = cargar_progreso()
         self.audio.detener()
         self.capturar_raton(False)
         self.estado = "menu"
@@ -202,9 +334,38 @@ class App:
     # ------------------------------------------------------------- eventos
     def evento(self, ev):
         e = self.entrada
+        if ev.type == pygame.TEXTINPUT and self.estado == "nuevo_perfil":
+            for ch in ev.text:
+                if (ch.isalnum() or ch in " -_.") and len(self.texto_nombre) < perfiles.MAX_NOMBRE:
+                    self.texto_nombre += ch
+            self.error_nombre = ""
+            return True
+        if ev.type == pygame.KEYDOWN and self.estado in ("perfiles", "nuevo_perfil", "estadisticas", "confirmar"):
+            return self._evento_perfiles(ev)
         if ev.type == pygame.KEYDOWN:
             k = ev.key
             if self.estado == "menu":
+                if k == pygame.K_F2:
+                    self.abrir_perfiles()
+                    return True
+                if k == pygame.K_F4:
+                    self.cfg["terror"] = not self.cfg.get("terror", False)
+                    perfiles.guardar_ajustes(self.cfg)
+                    self.audio.reproducir("terror_metal" if self.cfg["terror"] else "vacio", None, 0.8)
+                    self.avisar("MODO TERROR ACTIVADO" if self.cfg["terror"] else "Modo terror desactivado")
+                    self._preparar_menu()
+                    return True
+                if k == pygame.K_F3 and perfiles.ACTUAL:
+                    self.abrir_estadisticas(perfiles.ACTUAL, "menu")
+                    return True
+                if k == pygame.K_DELETE and self.cfg["modo"] == "apocalipsis" and self.cfg.get("ap_guardado"):
+                    def nueva():
+                        perfiles.guardar_apocalipsis(None)
+                        self._resumen_guardado()
+                        self.estado = "menu"
+                        self.iniciar()
+                    self.pedir_confirmacion("¿Abandonar tu partida guardada y empezar una nueva?", nueva, "menu")
+                    return True
                 if ev.unicode and ev.unicode.isalpha():
                     self.codigo = (getattr(self, "codigo", "") + ev.unicode.lower())[-12:]
                     if self.codigo.endswith("chapulin"):
@@ -231,7 +392,7 @@ class App:
                 elif self.cfg["modo"] != "campana" and pygame.K_1 <= k <= pygame.K_9 and k - pygame.K_1 < len(self.niveles()):
                     self.preparar(k - pygame.K_1, reiniciar_cuentas=True)
                 elif k in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
-                    self.iniciar()
+                    self.iniciar(continuar=bool(self.cfg["modo"] == "apocalipsis" and self.cfg.get("ap_guardado")))
             elif self.estado == "jugando":
                 if k == pygame.K_ESCAPE:
                     self.estado = "pausa"
@@ -245,9 +406,19 @@ class App:
                 else:
                     e.pulsadas.add(k)
             elif self.estado == "pausa":
+                apoc = self.cfg["modo"] == "apocalipsis"
                 if k == pygame.K_ESCAPE:
                     self.estado = "jugando"
                     self.capturar_raton(True)
+                elif apoc and k == pygame.K_g:
+                    if not perfiles.ACTUAL:
+                        self.avisar("Sin perfil: crea uno en el menú (F2) para poder guardar.", 3.0)
+                    elif self.guardar_apocalipsis(nota=False):
+                        self.avisar("Partida guardada.")
+                    else:
+                        self.avisar("No se puede guardar ahora.")
+                elif apoc and k == pygame.K_r:
+                    pass        # en el apocalipsis no se reinicia desde la pausa (se perderia la partida)
                 elif k == pygame.K_r:
                     self.preparar(self.sel)
                     self.iniciar()
@@ -290,6 +461,76 @@ class App:
             self.capturar_raton(False)
         return True
 
+    def _evento_perfiles(self, ev):
+        k = ev.key
+        est = self.estado
+        if est == "confirmar":
+            c = self.confirmacion
+            if k == pygame.K_s:
+                self.estado = c["volver"]
+                c["si"]()
+            elif k in (pygame.K_n, pygame.K_ESCAPE):
+                self.estado = c["volver"]
+            return True
+        if est == "estadisticas":
+            if k in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_F3, pygame.K_t, pygame.K_SPACE):
+                self.estado = self.volver_stats
+            return True
+        if est == "nuevo_perfil":
+            if k == pygame.K_ESCAPE:
+                self.estado = "perfiles"
+            elif k == pygame.K_BACKSPACE:
+                self.texto_nombre = self.texto_nombre[:-1]
+                self.error_nombre = ""
+            elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                err = perfiles.nombre_valido(self.texto_nombre)
+                if err:
+                    self.error_nombre = err
+                    self.audio.reproducir("vacio", None, 0.5)
+                else:
+                    p = perfiles.crear(self.texto_nombre)
+                    self._aplicar_perfil(p)
+                    self.estado = "menu"
+                    self.avisar(f"Perfil «{p['nombre']}» creado.")
+            return True
+        # lista de perfiles (la ultima fila es "nuevo perfil")
+        n = len(self.lista_perfiles) + 1
+        sel = self.lista_perfiles[self.sel_perfil] if self.sel_perfil < len(self.lista_perfiles) else None
+        if k in (pygame.K_UP, pygame.K_w):
+            self.sel_perfil = (self.sel_perfil - 1) % n
+        elif k in (pygame.K_DOWN, pygame.K_s):
+            self.sel_perfil = (self.sel_perfil + 1) % n
+        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
+            if sel is None:
+                self.texto_nombre, self.error_nombre = "", ""
+                self.estado = "nuevo_perfil"
+            else:
+                if not perfiles.ACTUAL or perfiles.ACTUAL["slug"] != sel["slug"]:
+                    self._aplicar_perfil(perfiles.cargar(sel["slug"]) or sel)
+                    self.avisar(f"Jugando como «{sel['nombre']}».")
+                self.estado = "menu"
+        elif k in (pygame.K_t, pygame.K_F3) and sel is not None:
+            self.abrir_estadisticas(sel, "perfiles")
+        elif k in (pygame.K_DELETE, pygame.K_BACKSPACE) and sel is not None:
+            def borrar(slug=sel["slug"]):
+                era_activo = perfiles.ACTUAL is not None and perfiles.ACTUAL["slug"] == slug
+                perfiles.borrar(slug)
+                if era_activo:
+                    self._aplicar_perfil(None)
+                self.abrir_perfiles()
+            self.pedir_confirmacion(f"¿Borrar el perfil «{sel['nombre']}» con todo su progreso y estadísticas?",
+                                    borrar, "perfiles")
+        elif k == pygame.K_ESCAPE:
+            if perfiles.ACTUAL:
+                self.estado = "menu"
+            else:
+                return False
+        return True
+
+    def al_salir(self):
+        """Se llama al cerrar el juego: no se pierde nada de la partida en curso."""
+        self.cerrar_partida()
+
     # ------------------------------------------------------------- bucle
     def actualizar(self, dt):
         e = self.entrada
@@ -300,6 +541,12 @@ class App:
             botones = pygame.mouse.get_pressed()
             e.izq, e.der = botones[0], botones[2]
             pt.actualizar(dt, e)
+            if getattr(pt, "modo", "") == "apocalipsis":
+                self.t_autoguardado += dt
+                if (self.t_autoguardado >= AUTOGUARDADO or getattr(pt, "pedir_guardado", False)) \
+                        and pt.puede_guardar() and perfiles.ACTUAL:
+                    pt.pedir_guardado = False
+                    self.guardar_apocalipsis()
             if pt.terminada:
                 self.estado = "fin"
                 pt.t_mensaje = 0.0
@@ -311,30 +558,49 @@ class App:
                     prog["completadas"][str(pt.idx)] = max(prog["completadas"].get(str(pt.idx), -1),
                                                            self.cfg["dif_campana"])
                     guardar_progreso(prog)
-        elif self.estado in ("menu", "briefing"):
+                perfiles.registrar(pt, final=True)
+                if getattr(pt, "modo", "") == "apocalipsis":
+                    perfiles.guardar_apocalipsis(None)
+                    self._resumen_guardado()
+        elif self.estado in ESTADOS_MENU:
             pt.actualizar(dt)
             self.t_brief = getattr(self, "t_brief", 0.0) + dt
         elif self.estado == "fin":
             pt.actualizar(dt)
+        self.t_aviso = max(0.0, self.t_aviso - dt)
         e.pulsadas.clear()
         e.clic_izq = False
         e.rueda = 0
 
     def dibujar(self):
         pt = self.partida
-        menu = self.estado in ("menu", "briefing")
+        menu = self.estado in ESTADOS_MENU
         self.render.dibujar(pt.escena(ANCHO, ALTO, orbita=menu))
         self.render.post(self.render.ctx.screen, pt.post_params(menu))
-        if self.estado == "briefing":
+        if self.estado in ("perfiles", "nuevo_perfil", "estadisticas", "confirmar"):
+            self.hud.limpiar()
+            if self.estado == "perfiles" or (self.estado == "confirmar" and self.confirmacion["volver"] == "perfiles"):
+                self.hud.perfiles(self.lista_perfiles, self.sel_perfil, perfiles.ACTUAL, pt.tiempo)
+            elif self.estado == "nuevo_perfil":
+                self.hud.nuevo_perfil(self.texto_nombre, self.error_nombre, pt.tiempo)
+            elif self.estado == "estadisticas":
+                self.hud.estadisticas(self.perfil_stats)
+            else:
+                self.hud.menu(self.cfg, self.fila, pt.tiempo)
+            if self.estado == "confirmar":
+                self.hud.confirmar(self.confirmacion["texto"])
+        elif self.estado == "briefing":
             self.hud.briefing(pt.m, pt.idx, self.cfg["dif_campana"], pt.tiempo)
         elif menu:
             self.hud.menu(self.cfg, self.fila, pt.tiempo)
         else:
             self.hud.partida(pt, self.tab and self.estado == "jugando")
             if self.estado == "pausa":
-                self.hud.pausa()
+                self.hud.pausa(self.cfg["modo"], bool(perfiles.ACTUAL))
             elif self.estado == "fin":
                 self.hud.fin(pt)
+        if self.t_aviso > 0:
+            self.hud.aviso(self.aviso)
         self.render.hud(self.hud.sup)
 
 
@@ -359,6 +625,7 @@ def main():
         dt = min(reloj.tick(FPS_MAX) / 1000.0, 0.05)
         for ev in pygame.event.get():
             if ev.type == pygame.QUIT or app.evento(ev) is False:
+                app.al_salir()
                 return
         app.actualizar(dt)
         app.dibujar()

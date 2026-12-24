@@ -26,6 +26,14 @@ CONTROLES = [
     ("Tab", "marcador y mapa"), ("Esc", "pausa"),
 ]
 
+CONTROLES_AP = [
+    ("WASD", "mover"), ("Shift", "correr"), ("C / Ctrl", "agacharse (sigilo)"), ("Clic izq.", "golpear / disparar"),
+    ("Clic der.", "empujar / apuntar"), ("1-6 / rueda", "cambiar de arma"), ("R", "recargar"),
+    ("Mantén E", "registrar muebles, usar"), ("E", "coche, dormir, tomar"), ("I", "mochila"),
+    ("H", "comer"), ("J", "beber"), ("K", "medicina"), ("B", "vendarse"), ("L", "linterna"),
+    ("V", "1ª / 3ª persona"), ("Esc", "pausa"),
+]
+
 FILAS_MENU = ["Escenario", "Modo", "Militares", "Narcos", "Tickets", "Vehículos militares", "Vehículos narcos",
               "Arsenal", "Tu arma", "Dificultad", "Tu rol"]
 MODOS = [("conquista", "Conquista"), ("escaramuza", "Escaramuza"), ("zombies", "Zombis"), ("campana", "Campaña"),
@@ -309,26 +317,37 @@ class Hud:
             self.texto(f"◄  {val}  ►" if act else val, 18, (555, y), AMARILLO if act else BLANCO, "topright", act)
         y = 290
         txt = [
-            "Una ciudad muerta, casas por registrar y los muertos que no descansan.",
-            "Come, bebe y duerme. Una mordida puede infectarte: el suero experimental cura.",
-            "Disparos, motores y carreras hacen ruido. De noche ven menos...",
-            "...salvo si llevas la linterna encendida.",
-            "Lugares especiales: hospital, comisaría, armería, base militar, centro comercial,",
-            "ferretería, gasolineras, estación de radio... y unos cuantos secretos.",
-            "Dicen que en la estación de radio todavía se puede pedir rescate.",
+            "Una ciudad muerta: casas por registrar y muertos que no descansan.",
+            "Come, bebe y duerme. Una mordida infecta: el suero la cura.",
+            "El ruido los atrae. De noche ven menos... salvo con la linterna.",
+            "Hospital, comisaría, armería, base militar, radio... y secretos.",
+            "Dicen que desde la radio todavía se puede pedir rescate.",
         ]
-        for i, t in enumerate(txt):
-            self.texto(t, 14, (48, y + i * 20), (190, 190, 180))
-        ctr = [("WASD / Shift", "moverse / correr"), ("Clic izq.", "golpear / disparar"),
-               ("Clic der.", "empujar (cuerpo a cuerpo) / apuntar"), ("Mantén E", "registrar muebles, usar"),
-               ("E", "subir al coche, dormir, tomar"), ("I", "mochila"), ("H / J / K", "comer / beber / medicina"),
+        f14 = fuente(14)
+        lineas = [l for t in txt for l in envolver(t, f14, 525)]
+        for i, t in enumerate(lineas):
+            self.texto(t, 14, (48, y + i * 19), (190, 190, 180))
+        ctr = [("WASD/Shift", "mover / correr"), ("Clic izq.", "golpear / disparar"),
+               ("Clic der.", "empujar / apuntar"), ("Mantén E", "registrar, usar"),
+               ("E", "coche, dormir, tomar"), ("I", "mochila"), ("H / J / K", "comer/beber/medicina"),
                ("B", "vendarse"), ("L", "linterna"), ("1-6 / rueda", "cambiar de arma")]
-        y2 = y + len(txt) * 20 + 16
+        y2 = y + len(lineas) * 19 + 14
         for i, (k, d) in enumerate(ctr):
-            self.texto(f"{k:<14}{d}", 13, (48, y2 + i * 17), (175, 175, 168))
+            # dos columnas para que quepa el aviso de partida guardada
+            self.texto(f"{k:<13}{d[:22]}", 13, (48 + (i // 5) * 268, y2 + (i % 5) * 17), (175, 175, 168))
+        g = cfg.get("ap_guardado")
+        if g:
+            self.panel((30, H - 132, 540, 50), 150)
+            pygame.draw.rect(self.sup, (130, 210, 110), (30, H - 132, 4, 50))
+            self.texto(f"PARTIDA GUARDADA · Día {g['dia']} · {g['hora']} · {g['matados']} zombis abatidos", 15,
+                       (46, H - 126), (150, 220, 130), negrita=True)
+            self.texto(f"{DENSIDADES[g['densidad'] % len(DENSIDADES)][0]} · "
+                       f"{DIFICULTADES_AP[g['dif_ap'] % len(DIFICULTADES_AP)][0]} · guardada {g['fecha']}  ·  "
+                       "Supr: empezar de nuevo", 13, (46, H - 104), GRIS)
         if int(tiempo * 2) % 2 == 0:
-            self.texto("ENTER para comenzar", 22, (48, H - 70), AMARILLO, negrita=True)
-        self.texto("↑↓ elegir fila · ←→ cambiar · Esc salir", 14, (48, H - 38), GRIS)
+            self.texto("ENTER para continuar" if g else "ENTER para comenzar", 22, (48, H - 70), AMARILLO,
+                       negrita=True)
+        self.texto("↑↓ elegir fila · ←→ cambiar · Esc salir", 14, (48, H - 48), GRIS)
 
     # ------------------------------------------------------------- campana
     def _campana(self, pt, j):
@@ -846,6 +865,21 @@ class Hud:
 
     # ------------------------------------------------------------- menus
     def menu(self, cfg, fila, tiempo):
+        self._menu(cfg, fila, tiempo)
+        W, H = self.w, self.h
+        if cfg.get("terror"):
+            a = 0.75 + 0.25 * math.sin(tiempo * 2.2)
+            self.texto("MODO TERROR", 22, (W - 24, 56), (int(200 * a), 30, 25), "topright", True)
+        nombre = cfg.get("perfil_nombre") or ""
+        self.panel((0, H - 30, 600, 30), 200)
+        if nombre:
+            self.texto("PERFIL", 13, (40, H - 23), (150, 150, 145))
+            self.texto(nombre, 16, (100, H - 25), AMARILLO, negrita=True)
+            self.texto("F2 perfiles · F3 estadísticas · F4 terror", 13, (585, H - 23), GRIS, "topright")
+        else:
+            self.texto("SIN PERFIL: no se guardará · F2 crear perfil · F4 terror", 13, (40, H - 23), ROJO)
+
+    def _menu(self, cfg, fila, tiempo):
         self.limpiar()
         W, H = self.w, self.h
         if cfg.get("cabezones"):
@@ -965,8 +999,8 @@ class Hud:
             self.texto(f"Alebrijes encontrados: {nal}/10" + ("  ·  escribe CHAPULIN en el menú..." if nal >= 10 else ""),
                        14, (48, y + 64), (240, 170, 220))
         if int(tiempo * 2) % 2 == 0:
-            self.texto("ENTER para ver la misión", 22, (48, H - 120), AMARILLO, negrita=True)
-        self.texto("↑↓ elegir fila · ←→ cambiar · Esc salir", 14, (48, H - 84), GRIS)
+            self.texto("ENTER para ver la misión", 22, (48, H - 110), AMARILLO, negrita=True)
+        self.texto("↑↓ elegir fila · ←→ cambiar · Esc salir", 14, (48, H - 74), GRIS)
         self.mapa_mexico((W - 640, 40, 610, 420), MISIONES, idx, desb, prog.get("completadas", {}), tiempo)
         # lista de misiones del acto
         x0, y0 = W - 640, 474
@@ -981,12 +1015,20 @@ class Hud:
             self.texto(f"{marca} {i + 1:>2}. {mm['titulo'][:30]}", 14, (x0 + 14 + (k // 5) * 300, y0 + 10 + (k % 5) * 22),
                        col)
 
-    def pausa(self):
+    def pausa(self, modo="", con_perfil=True):
         W, H = self.w, self.h
         self.panel((0, 0, W, H), 150)
         self.texto("PAUSA", 52, (W / 2, H / 2 - 120), BLANCO, "center", True)
-        self.texto("Esc  continuar   ·   R  reiniciar   ·   M  menú principal", 18, (W / 2, H / 2 - 60), GRIS, "center")
-        for i, (k, d) in enumerate(CONTROLES):
+        if modo == "apocalipsis":
+            self.texto("Esc  continuar   ·   G  guardar   ·   M  guardar y salir al menú", 18, (W / 2, H / 2 - 60),
+                       GRIS, "center")
+            if not con_perfil:
+                self.texto("Sin perfil: la partida NO se guardará", 15, (W / 2, H / 2 - 34), ROJO, "center")
+        else:
+            self.texto("Esc  continuar   ·   R  reiniciar   ·   M  menú principal", 18, (W / 2, H / 2 - 60), GRIS,
+                       "center")
+        lista = CONTROLES_AP if modo == "apocalipsis" else CONTROLES
+        for i, (k, d) in enumerate(lista):
             col = W / 2 - 360 if i < 10 else W / 2 + 20
             self.texto(f"{k:<16}{d}", 15, (col, H / 2 - 20 + (i % 10) * 24), (200, 200, 192))
 
@@ -1108,3 +1150,163 @@ class Hud:
         self.limpiar()
         self.panel((0, 0, self.w, self.h), 255)
         self.texto(texto, 26, (self.w / 2, self.h / 2), BLANCO, "center", True)
+
+    # ------------------------------------------------------------- perfiles y estadisticas
+    def aviso(self, texto):
+        W = self.w
+        f = fuente(18, True)
+        ancho = f.size(texto)[0] + 40
+        self.panel((W / 2 - ancho / 2, 16, ancho, 38), 190)
+        self.texto(texto, 18, (W / 2, 35), AMARILLO, "center", True)
+
+    def confirmar(self, texto):
+        W, H = self.w, self.h
+        self.panel((0, 0, W, H), 120)
+        self.panel((W / 2 - 420, H / 2 - 80, 840, 160), 230)
+        pygame.draw.rect(self.sup, (230, 70, 55), (W / 2 - 420, H / 2 - 80, 840, 4))
+        f = fuente(20)
+        y = H / 2 - 52
+        for l in envolver(texto, f, 780):
+            self.texto(l, 20, (W / 2, y), BLANCO, "midtop")
+            y += 28
+        self.texto("S  sí        N / Esc  no", 20, (W / 2, H / 2 + 44), AMARILLO, "center", True)
+
+    def perfiles(self, lista, sel, actual, tiempo):
+        from .perfiles import formato_tiempo
+        W, H = self.w, self.h
+        self.panel((0, 0, W, H), 120)
+        self.panel((W / 2 - 400, 40, 800, H - 80), 200)
+        self.texto("THE WORST WAR", 44, (W / 2, 62), (230, 70, 55), "midtop", True)
+        self.texto("PERFILES", 22, (W / 2, 116), BLANCO, "midtop", True)
+        self.texto("Cada perfil guarda su campaña, sus estadísticas, sus ajustes y su partida de apocalipsis.", 14,
+                   (W / 2, 146), GRIS, "midtop")
+        filas = list(lista) + [None]
+        y0 = 180
+        vis = 9
+        ini = max(0, min(sel - vis + 1, len(filas) - vis)) if len(filas) > vis else 0
+        for i in range(ini, min(len(filas), ini + vis)):
+            p = filas[i]
+            y = y0 + (i - ini) * 46
+            act = i == sel
+            if act:
+                self.panel((W / 2 - 370, y - 4, 740, 42), 140)
+                pygame.draw.rect(self.sup, (230, 70, 55), (W / 2 - 370, y - 4, 4, 42))
+            if p is None:
+                self.texto("+  Nuevo perfil", 20, (W / 2 - 350, y + 6), AMARILLO if act else GRIS, negrita=act)
+                continue
+            es_actual = actual is not None and actual.get("slug") == p["slug"]
+            self.texto(p["nombre"] + ("   (en uso)" if es_actual else ""), 20, (W / 2 - 350, y),
+                       AMARILLO if act else BLANCO, negrita=act)
+            s = p["stats"]
+            c = p["campana"]
+            info = (f"Campaña {len(c.get('completadas', {}))}/50  ·  {s['partidas']} partidas  ·  "
+                    f"{s['abatidos']} bajas  ·  {formato_tiempo(s['tiempo'])} jugados")
+            if p.get("apocalipsis"):
+                info += f"  ·  apocalipsis día {p['apocalipsis'].get('dia', 1)}"
+            self.texto(info, 13, (W / 2 - 350, y + 23), (175, 175, 168))
+            self.texto(p.get("ultimo", ""), 13, (W / 2 + 350, y + 4), (140, 140, 135), "topright")
+        if len(filas) > vis:
+            self.texto(f"{sel + 1}/{len(filas)}", 13, (W / 2 + 360, y0 + vis * 46), GRIS, "topright")
+        ayuda = "↑↓ elegir  ·  ENTER usar  ·  T estadísticas  ·  Supr borrar  ·  Esc " + \
+            ("volver" if actual else "salir")
+        self.texto(ayuda, 15, (W / 2, H - 76), GRIS, "midtop")
+        if not lista and int(tiempo * 2) % 2 == 0:
+            self.texto("Crea tu primer perfil para guardar tu progreso", 18, (W / 2, H - 108), AMARILLO, "midtop",
+                       True)
+
+    def nuevo_perfil(self, texto, error, tiempo):
+        W, H = self.w, self.h
+        self.panel((0, 0, W, H), 130)
+        self.panel((W / 2 - 360, H / 2 - 120, 720, 240), 220)
+        self.texto("NUEVO PERFIL", 30, (W / 2, H / 2 - 100), BLANCO, "midtop", True)
+        self.texto("Escribe tu nombre:", 16, (W / 2, H / 2 - 52), GRIS, "midtop")
+        self.panel((W / 2 - 240, H / 2 - 20, 480, 48), 200)
+        pygame.draw.rect(self.sup, (230, 70, 55), (W / 2 - 240, H / 2 + 26, 480, 2))
+        cursor = "_" if int(tiempo * 2.5) % 2 == 0 else " "
+        self.texto(texto + cursor, 26, (W / 2, H / 2 + 4), AMARILLO, "center", True)
+        if error:
+            self.texto(error, 15, (W / 2, H / 2 + 44), ROJO, "midtop")
+        self.texto("ENTER crear  ·  Esc cancelar", 15, (W / 2, H / 2 + 80), GRIS, "midtop")
+
+    def estadisticas(self, p):
+        from .perfiles import NOMBRES_MODO, formato_tiempo
+        W, H = self.w, self.h
+        self.panel((0, 0, W, H), 215)
+        if not p:
+            return
+        s = p["stats"]
+        c = p["campana"]
+        self.texto("ESTADÍSTICAS", 36, (60, 30), (230, 70, 55), negrita=True)
+        self.texto(p["nombre"], 28, (W - 60, 34), AMARILLO, "topright", True)
+        self.texto(f"Perfil creado {p.get('creado', '')}  ·  última vez {p.get('ultimo', '')}", 13, (W - 60, 70),
+                   GRIS, "topright")
+
+        def bloque(x, y, titulo, filas, ancho=330):
+            self.texto(titulo, 17, (x, y), AMARILLO, negrita=True)
+            pygame.draw.line(self.sup, (120, 120, 115), (x, y + 24), (x + ancho, y + 24))
+            for i, (a, b) in enumerate(filas):
+                yy = y + 32 + i * 22
+                self.texto(a, 15, (x, yy), GRIS)
+                self.texto(str(b), 15, (x + ancho, yy), BLANCO, "topright", True)
+            return y + 32 + len(filas) * 22 + 14
+
+        prec = 100 * s["impactos"] / s["disparos"] if s["disparos"] else 0
+        kd = s["abatidos"] / s["muertes"] if s["muertes"] else float(s["abatidos"])
+        bloque(60, 100, "GENERAL", [
+            ("Tiempo jugado", formato_tiempo(s["tiempo"])), ("Partidas", s["partidas"]),
+            ("Victorias", s["victorias"]), ("Derrotas", s["derrotas"]), ("Abandonadas / guardadas", s["abandonos"]),
+            ("Bajas", s["abatidos"]), ("Muertes", s["muertes"]), ("Bajas por muerte", f"{kd:.2f}"),
+            ("Precisión", f"{prec:.0f}%  ({s['impactos']}/{s['disparos']})"),
+            ("Cuerpos desmembrados", s["desmembrados"]), ("Compañeros reanimados", s["reanimados"]),
+            ("Narcos arrestados", s["arrestados"] + s.get("rendidos", 0)),
+        ])
+        x = 470
+        self.texto("POR MODO", 17, (x, 100), AMARILLO, negrita=True)
+        pygame.draw.line(self.sup, (120, 120, 115), (x, 124), (x + 340, 124))
+        self.texto("modo", 13, (x, 130), (150, 150, 145))
+        cols = [(x + 180, "partidas"), (x + 250, "victorias"), (x + 292, "bajas"), (x + 340, "tiempo")]
+        for cx, etq in cols:
+            self.texto(etq, 13, (cx, 130), (150, 150, 145), "topright")
+        for i, (clave, nombre) in enumerate(NOMBRES_MODO.items()):
+            m = s["modos"].get(clave, {})
+            yy = 152 + i * 22
+            self.texto(nombre, 15, (x, yy), GRIS)
+            tm = int(m.get("tiempo", 0))
+            vals = [m.get("partidas", 0), m.get("victorias", 0), m.get("abatidos", 0),
+                    f"{tm / 3600:.1f}h" if tm >= 3600 else f"{tm // 60}m"]
+            for (cx, _), v in zip(cols, vals):
+                self.texto(str(v), 14, (cx, yy), BLANCO, "topright")
+        y = bloque(x, 290, "CAMPAÑA · HIJO DEL CERRO", [
+            ("Misiones completadas", f"{len(c.get('completadas', {}))}/50"),
+            ("Misión más avanzada", f"{min(50, c.get('desbloqueada', 0) + 1)}"),
+            ("Misiones jugadas / ganadas", f"{s['campana']['misiones_jugadas']} / {s['campana']['misiones_ganadas']}"),
+            ("Alebrijes", f"{len(c.get('alebrijes', []))}/10"),
+        ], 340)
+        z = s["zombies"]
+        bloque(x, y, "ZOMBIS", [
+            ("Mejor ronda", f"{z['mejor_ronda']}" + (f"  ({z['mejor_mapa'][:16]})" if z["mejor_mapa"] else "")),
+            ("Zombis eliminados (equipo)", z["eliminados"]), ("Easter eggs completados", z["eggs"]),
+        ], 340)
+        a = s["apocalipsis"]
+        h = int(a["mejor_horas"])
+        g = p.get("apocalipsis")
+        bloque(880, 100, "APOCALIPSIS", [
+            ("Partidas terminadas", a["partidas"]), ("Mejor supervivencia", f"{h // 24} días {h % 24} h"),
+            ("Rescates", a["rescates"]), ("Muertes", a["muertes"]), ("Zombis abatidos", a["zombis"]),
+            ("Muebles registrados", a["registrados"]), ("Más calaveritas", f"{a['calaveritas_max']}/5"),
+            ("Partida guardada", f"día {g.get('dia', 1)}" if g else "ninguna"),
+        ], 340)
+        y = 400
+        self.texto("ÚLTIMAS PARTIDAS", 17, (880, y), AMARILLO, negrita=True)
+        pygame.draw.line(self.sup, (120, 120, 115), (880, y + 24), (1220, y + 24))
+        hist = s.get("historial", [])
+        if not hist:
+            self.texto("Todavía no hay partidas.", 14, (880, y + 34), GRIS)
+        for i, fila in enumerate(hist[:9]):
+            fecha, modo, mapa, res, bajas, seg = (list(fila) + [""] * 6)[:6]
+            yy = y + 32 + i * 30
+            col = (150, 220, 130) if ("victoria" in str(res) or "rescat" in str(res)) else \
+                (ROJO if ("derrota" in str(res) or "muerto" in str(res)) else BLANCO)
+            self.texto(f"{NOMBRES_MODO.get(modo, modo)} · {str(mapa)[:26]}", 13, (880, yy), BLANCO)
+            self.texto(f"{str(fecha)[5:]}  ·  {res}  ·  {bajas} bajas", 12, (880, yy + 14), col)
+        self.texto("Esc / Enter  volver", 15, (60, H - 40), GRIS)

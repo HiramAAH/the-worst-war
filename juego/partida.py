@@ -18,6 +18,7 @@ from .nav import Navegacion
 from .personaje import ALIAS, APELLIDOS, CARNE, HUESO, PUNTO_CHORRO, Soldado
 from . import personaje as _personaje
 from . import secretos
+from . import terror
 from .render import malla_cajas, malla_terreno
 from .roles import NOMBRE_ROL, asignar_roles
 
@@ -113,7 +114,7 @@ class Partida(ModoGuerra):
         self.mensaje, self.t_mensaje = "", 0.0
         self.prompt = ""
         self.stats = dict(abatidos=0, arrestados=0, rendidos=0, bajas_propias=0, bajas_jugador=0,
-                          injustificados=0, disparos=0, impactos=0, reanimados=0, desmembrados=0)
+                          injustificados=0, disparos=0, impactos=0, reanimados=0, desmembrados=0, muertes=0)
         self.presupuesto_rutas = 3
         self.boca_vm = None
         self.sway = np.zeros(2)
@@ -121,6 +122,10 @@ class Partida(ModoGuerra):
         self.terminada = False
         self.vp_ultimo = None
         self.cam_dir = np.array((0.0, 0.0, 1.0))
+        self.terror = False
+        self.interferencia = 0.0
+        if cfg.get("terror"):
+            terror.iniciar(self)
 
     # =============================================================== creacion
     def _puntos(self, anclas, n, tomar_primeros):
@@ -992,6 +997,7 @@ class Partida(ModoGuerra):
         if atacante is not None and atacante.es_jugador and v.equipo == NARCOS:
             self.stats["bajas_jugador"] += 1
         if v.es_jugador:
+            self.stats["muertes"] = self.stats.get("muertes", 0) + 1
             self.estado = "caido"
             self.t_estado = 0.0
             self.camara_muerto = v
@@ -1527,6 +1533,8 @@ class Partida(ModoGuerra):
         if self.preview:
             self._efectos(dt)
             return
+        if self.terror:
+            terror.actualizar(self, dt)
         if self.estado in ("jugando", "caido", "despliegue"):
             self.t_partida += dt
         self.presupuesto_rutas = 2
@@ -1865,12 +1873,15 @@ class Partida(ModoGuerra):
             vp_vm = perspectiva(FOV_VM + (self.fov - FOV_BASE) * 0.3, ancho / alto, 0.02, 10.0) @ view
         luz_pos, luz_col, nl = self._luces(ojo)
         self.vp_ultimo = proj @ view
-        return dict(
+        return self._escena_terror(orbita, dict(
             vp=proj @ view, vp_vm=vp_vm, cam_pos=ojo, cam_dir=frente, cielo=n.cielo, niebla_color=n.cielo,
             niebla_dens=n.niebla_dens, sol_dir=n.sol_dir, sol_color=n.sol_color, ambiente=n.ambiente,
             linterna=1.0 if (self.linterna and not orbita and self.jugador.vivo) else 0.0,
             luz_pos=luz_pos, luz_color=luz_col, nluces=nl, cajas=cajas,
-            opacas=np.concatenate(opacas) if opacas else None, transparentes=self.part.datos(True), vm=vm)
+            opacas=np.concatenate(opacas) if opacas else None, transparentes=self.part.datos(True), vm=vm))
+
+    def _escena_terror(self, orbita, e):
+        return terror.escena(self, e, orbita) if self.terror else e
 
     def distorsion(self):
         return 0.18 if self.tercera else 0.32
@@ -1896,4 +1907,6 @@ class Partida(ModoGuerra):
         return dict(tiempo=self.tiempo, gas=0.0 if menu else self.gas_vista,
                     dano=0.0 if menu else self.dano_pantalla, flash=0.0 if menu else self.flash,
                     estatica=0.0 if menu else self.estatica,
-                    distorsion=self.distorsion(), grano=self.nivel.grano)
+                    distorsion=self.distorsion(), grano=self.nivel.grano,
+                    terror=1.0 if self.terror else 0.0,
+                    interferencia=0.0 if (menu or not self.terror) else self.interferencia)

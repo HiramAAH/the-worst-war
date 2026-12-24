@@ -338,6 +338,32 @@ class Audio:
                 x += _paso_bajo(_ruido(len(tt)), 200) * np.exp(-tt / 0.04) * 0.6
             partes.append(x)
         self._agregar("cancion", _reverb(np.concatenate(partes), 0.8, 0.25), 0.5)
+        # ---- modo terror
+        t = _t(8.0)
+        dron = (np.sin(2 * np.pi * 41.2 * t) * 0.6 + np.sin(2 * np.pi * 41.9 * t) * 0.5
+                + np.sin(2 * np.pi * 61.7 * t + np.sin(2 * np.pi * 0.13 * t) * 2.0) * 0.25)
+        dron *= 0.75 + 0.25 * np.sin(2 * np.pi * 0.125 * t)
+        aire = _banda(_ruido(len(t)), 150, 900) * (0.35 + 0.25 * np.sin(2 * np.pi * 0.25 * t + 1.0))
+        cuerda = np.sin(2 * np.pi * 233.1 * t + 3.0 * np.sin(2 * np.pi * 0.5 * t)) * 0.06 * \
+            np.clip(np.sin(2 * np.pi * 0.0625 * t), 0, 1) ** 3
+        self._agregar("terror_amb", _reverb(dron + aire + cuerda, 2.0, 0.45, 900)[:len(t)], 0.55)
+        t = _t(2.5)
+        metal = sum(np.sin(2 * np.pi * f * t) * np.exp(-t / d) * a for f, d, a in
+                    ((187, 1.6, 1.0), (391, 1.1, 0.6), (613, 0.7, 0.45), (1033, 0.4, 0.3), (1577, 0.25, 0.2)))
+        metal += _banda(_ruido(len(t)), 300, 3000) * np.exp(-t / 0.03) * 0.8
+        self._agregar("terror_metal", _reverb(metal, 2.2, 0.55, 1500), 0.6)
+        t = _t(1.6)
+        golpe = _paso_bajo(_ruido(len(t)), 180) * np.exp(-t / 0.09) * 3.0 + np.sin(2 * np.pi * 52 * t) * np.exp(-t / 0.25)
+        self._agregar("terror_golpe", _reverb(np.concatenate([golpe, _silencio(0.35), golpe * 0.7]), 2.0, 0.5, 700),
+                      0.7)
+        t = _t(2.4)
+        arr = _banda(_ruido(len(t)), 250, 2200) * (0.5 + 0.5 * np.sin(2 * np.pi * 3.1 * t) ** 2) * \
+            np.clip(np.sin(np.pi * t / 2.4), 0, 1)
+        self._agregar("terror_arrastre", _reverb(arr, 1.5, 0.5, 1200), 0.45)
+        t = _t(2.2)
+        sus = _banda(_ruido(len(t)), 1800, 6500) * np.clip(np.sin(2 * np.pi * 1.7 * t), 0, 1) ** 2 * \
+            np.clip(np.sin(np.pi * t / 2.2), 0, 1)
+        self._agregar("terror_susurro", _reverb(sus, 1.8, 0.6, 3000), 0.28)
         self._agregar("venda", _banda(_ruido(len(t)), 1500, 6000) * (0.5 + 0.5 * np.sin(2 * np.pi * 9 * t)) ** 2
                       * np.exp(-t / 0.4), 0.35)
 
