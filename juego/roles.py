@@ -1,4 +1,4 @@
-"""Roles de cada bando: equipo inicial y reparto segun el tamano del escuadron."""
+"""Roles de cada bando: equipo inicial segun el arsenal elegido y reparto segun el tamano del escuadron."""
 import random
 
 from .config import MILITARES, NARCOS
@@ -17,31 +17,104 @@ DESCRIPCION_ROL = {
     "comandante": "Pide fuego de mortero [X] y mejora la puntería de los cercanos.",
 }
 
+# arsenales elegibles en el menu (como los "loadouts" de Ravenfield)
+ARSENALES = [
+    ("estandar", "Estándar", "Rifles, carabinas, ametralladoras y explosivos."),
+    ("pesado", "Pesado", "Ametralladoras, antimaterial y muchos explosivos."),
+    ("ligero", "Ligero", "Pistolas, revólveres, subfusiles y escopetas."),
+    ("tiradores", "Francotiradores", "Rifles de tirador y antimaterial."),
+    ("sin_explosivos", "Sin explosivos", "Sin granadas de fragmentación ni lanzadores."),
+]
+CLAVES_ARSENAL = [a[0] for a in ARSENALES]
 
-def equipo_rol(equipo, rol, estatico=False):
+# arma principal que puede elegir el jugador ("" = segun su rol)
+ARMAS_JUGADOR = ["", "rifle", "carabina", "subfusil", "escopeta", "ametralladora", "tirador", "antimaterial",
+                 "cuerno", "revolver"]
+
+# (arma, peso) de primarias por arsenal y bando
+PRIMARIAS = {
+    "estandar": {MILITARES: [("rifle", 40), ("carabina", 25), ("ametralladora", 12), ("escopeta", 10),
+                             ("tirador", 9), ("antimaterial", 4)],
+                 NARCOS: [("cuerno", 55), ("subfusil", 13), ("escopeta", 10), ("ametralladora", 8),
+                          ("rifle", 8), ("revolver", 6)]},
+    "pesado": {MILITARES: [("ametralladora", 40), ("rifle", 25), ("antimaterial", 20), ("escopeta", 15)],
+               NARCOS: [("ametralladora", 40), ("cuerno", 35), ("antimaterial", 10), ("escopeta", 15)]},
+    "ligero": {MILITARES: [("subfusil", 45), ("escopeta", 30), ("revolver", 10), ("pistola", 15)],
+               NARCOS: [("subfusil", 35), ("escopeta", 25), ("revolver", 20), ("pistola", 20)]},
+    "tiradores": {MILITARES: [("tirador", 60), ("antimaterial", 25), ("carabina", 15)],
+                  NARCOS: [("tirador", 55), ("antimaterial", 20), ("cuerno", 25)]},
+    "sin_explosivos": None,   # igual que estandar
+}
+
+
+def _elegir(tabla):
+    total = sum(p for _, p in tabla)
+    r = random.uniform(0, total)
+    for arma, p in tabla:
+        r -= p
+        if r <= 0:
+            return arma
+    return tabla[-1][0]
+
+
+def _sin_dup(lista):
+    vistos, res = set(), []
+    for a in lista:
+        if a not in vistos:
+            vistos.add(a)
+            res.append(a)
+    return res
+
+
+def equipo_rol(equipo, rol, estatico=False, arsenal="estandar", primaria=""):
     """Devuelve dict(armas, primaria, frag, gas, vendas)."""
+    if rol == "zombie":
+        return dict(armas=["garras"], primaria=0, frag=0, gas=0, vendas=0)
+    if arsenal == "zombies":
+        # modo zombies: todos empiezan con pistola; el resto se compra en las paredes o la caja
+        return dict(armas=["pistola", "cuchillo"], primaria=0, frag=2, gas=0, vendas=0)
+    tabla = (PRIMARIAS.get(arsenal) or PRIMARIAS["estandar"])[equipo]
+    explosivos = arsenal != "sin_explosivos"
+    ligero = arsenal == "ligero"
+    pesado = arsenal == "pesado"
+    corta = "revolver" if (equipo == NARCOS and random.random() < 0.35) else "pistola"
+    prim = primaria or _elegir(tabla)
     if equipo == MILITARES:
+        lanzador = "lanzagranadas"
+        frag = 0 if not explosivos else (4 if pesado else 2)
         if rol == "granadero":
-            return dict(armas=["rifle", "lanzagranadas", "escopeta", "pistola"], primaria=0, frag=4, gas=1, vendas=2)
+            armas = [prim if primaria else ("rifle" if not ligero else "subfusil"),
+                     lanzador if explosivos else "ametralladora", "escopeta", corta]
+            return dict(armas=_sin_dup(armas), primaria=0, frag=frag + 2 if explosivos else 0, gas=1, vendas=2)
         if rol == "medico":
-            return dict(armas=["subfusil", "escopeta", "pistola", "botiquin"], primaria=0, frag=1, gas=2, vendas=4)
+            armas = [prim if primaria else ("subfusil" if not pesado else "carabina"), "escopeta", corta, "botiquin"]
+            return dict(armas=_sin_dup(armas), primaria=0, frag=min(frag, 1), gas=2, vendas=4)
         if rol == "comandante":
-            return dict(armas=["rifle", "subfusil", "pistola", "radio"], primaria=0, frag=2, gas=2, vendas=2)
-        armas = ["rifle", "tirador", "escopeta", "subfusil", "pistola"]
-        prim = random.choice([0, 0, 0, 1, 2, 3])
-        return dict(armas=armas, primaria=prim, frag=2, gas=1, vendas=2)
+            armas = [prim if primaria else ("carabina" if not ligero else "subfusil"), "subfusil", corta, "radio"]
+            return dict(armas=_sin_dup(armas), primaria=0, frag=frag, gas=2, vendas=2)
+        resto = ["rifle", "tirador", "escopeta", "subfusil"] if not ligero else ["subfusil", "escopeta", "revolver"]
+        armas = _sin_dup([prim] + [a for a in resto if a != prim][:3] + [corta])
+        if pesado and explosivos and random.random() < 0.3:
+            armas.insert(1, lanzador)
+        return dict(armas=armas, primaria=0, frag=frag, gas=1, vendas=2)
+    # narcos
+    frag_n = 0 if not explosivos else (2 if pesado else (1 if random.random() < 0.3 else 0))
     if estatico:
-        return dict(armas=["tirador", "pistola"], primaria=0, frag=0, gas=0, vendas=1)
+        arma = "antimaterial" if (arsenal in ("pesado", "tiradores") and random.random() < 0.4) else "tirador"
+        if ligero:
+            arma = "escopeta"
+        return dict(armas=[arma, corta], primaria=0, frag=0, gas=0, vendas=1)
     if rol == "granadero":
-        return dict(armas=["cuerno", "lanzacohetes", "pistola"], primaria=0, frag=2, gas=0, vendas=1)
+        armas = [prim if primaria else "cuerno", "lanzacohetes" if explosivos else "ametralladora", corta]
+        return dict(armas=_sin_dup(armas), primaria=0, frag=2 if explosivos else 0, gas=0, vendas=1)
     if rol == "medico":
-        return dict(armas=["subfusil", "pistola", "botiquin"], primaria=0, frag=0, gas=0, vendas=3)
+        armas = [prim if primaria else "subfusil", corta, "botiquin"]
+        return dict(armas=_sin_dup(armas), primaria=0, frag=0, gas=0, vendas=3)
     if rol == "comandante":
-        return dict(armas=["cuerno", "pistola"], primaria=0, frag=1, gas=0, vendas=2)
-    r = random.random()
-    prim = "cuerno" if r < 0.6 else ("subfusil" if r < 0.75 else ("escopeta" if r < 0.9 else "pistola"))
-    armas = [prim] if prim == "pistola" else [prim, "pistola"]
-    return dict(armas=armas, primaria=0, frag=1 if random.random() < 0.3 else 0, gas=0, vendas=1)
+        armas = [prim if primaria else "cuerno", corta]
+        return dict(armas=_sin_dup(armas), primaria=0, frag=frag_n + 1 if explosivos else 0, gas=0, vendas=2)
+    armas = [prim] if prim in ("pistola", "revolver") else [prim, corta]
+    return dict(armas=armas, primaria=0, frag=frag_n, gas=0, vendas=1)
 
 
 def asignar_roles(n):
@@ -57,3 +130,11 @@ def asignar_roles(n):
     roles = roles[:n]
     roles += ["fusilero"] * (n - len(roles))
     return roles
+
+
+def rol_aleatorio(n_equipo, conteo):
+    """Rol para un refuerzo en conquista, manteniendo las proporciones del reparto."""
+    objetivo = asignar_roles(max(n_equipo, 1))
+    deseado = {r: objetivo.count(r) for r in ROLES}
+    faltan = [r for r in ROLES if conteo.get(r, 0) < deseado.get(r, 0)]
+    return random.choice(faltan) if faltan else "fusilero"

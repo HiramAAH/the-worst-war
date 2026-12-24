@@ -20,6 +20,32 @@ def _rot(eje, ang):
                      (z * x * C - y * s, z * y * C + x * s, c + z * z * C)))
 
 
+def grupo_visceras(tipo=None):
+    """Trozo de entrana/carne suelta (M, C) centrado en el origen."""
+    from .modelos import empaquetar, pieza
+    tipo = tipo or random.choice(("tripa", "tripa", "carne", "organo", "hueso"))
+    v = (random.uniform(0.5, 0.62), random.uniform(0.12, 0.2), random.uniform(0.14, 0.22))
+    if tipo == "tripa":
+        ps = []
+        x, y, z = 0.0, 0.0, 0.0
+        for k in range(random.randint(4, 7)):
+            ps.append(pieza((x, y, z), (0.055, 0.055, 0.1), v if k % 2 else (v[0] * 0.85, v[1], v[2])))
+            x += random.uniform(-0.06, 0.06)
+            z += random.uniform(0.05, 0.08)
+            y += random.uniform(-0.02, 0.02)
+        return empaquetar(ps)
+    if tipo == "organo":
+        return empaquetar([pieza((0, 0, 0), (0.12, 0.08, 0.1), (0.35, 0.04, 0.05)),
+                           pieza((0.03, 0.03, 0), (0.06, 0.05, 0.06), (0.45, 0.07, 0.08))])
+    if tipo == "hueso":
+        return empaquetar([pieza((0, 0, 0), (0.03, 0.03, 0.22), (0.86, 0.8, 0.7)),
+                           pieza((0, 0, 0.11), (0.05, 0.05, 0.05), (0.8, 0.74, 0.64)),
+                           pieza((0, 0, -0.05), (0.05, 0.05, 0.08), (0.45, 0.05, 0.04))])
+    a = random.uniform(0.06, 0.13)
+    return empaquetar([pieza((0, 0, 0), (a, a * 0.7, a * 1.2), (0.45, 0.05, 0.04)),
+                       pieza((0, a * 0.3, 0), (a * 0.7, a * 0.3, a * 0.8), (0.26, 0.01, 0.01))])
+
+
 class Trozo:
     __slots__ = ("M", "C", "centro", "p", "v", "R", "eje", "giro", "t", "quieto", "sangra", "radio",
                  "toco", "t_rastro")
@@ -43,7 +69,7 @@ class Trozo:
 
 
 class Trozos:
-    def __init__(self, cap=160):
+    def __init__(self, cap=340):
         self.cap = cap
         self.lista = []
 
@@ -102,7 +128,7 @@ class Trozos:
             if nuevo[1] < suelo:
                 nuevo[1] = suelo
                 if not tr.toco and tr.sangra > 0:
-                    s = random.uniform(0.25, 0.5)
+                    s = random.uniform(0.35, 0.75)
                     calc.agregar((nuevo[0], suelo - tr.radio + 0.013, nuevo[2]), (s, 0.006, s), SANGRE_OSC)
                 tr.toco = True
                 tr.v[1] = -tr.v[1] * 0.25

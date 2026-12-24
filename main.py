@@ -10,12 +10,19 @@ from juego.audio import Audio
 from juego.config import ALTO, ANCHO, FPS_MAX
 from juego.hud import Hud
 from juego.niveles import NIVELES
+from juego.mapas_zombies import MAPAS_ZOMBIES
 from juego.partida import Entrada, Partida
+from juego.zombies import PartidaZombies
+from juego.campana import PartidaCampana, cargar_progreso, guardar_progreso
+from juego.campana_datos import MISIONES
+from juego.apocalipsis import PartidaApocalipsis, DENSIDADES, DIFICULTADES_AP
 from juego.render import Renderizador
-from juego.hud import FILAS_MENU, ROLES_MENU
+from juego.hud import FILAS_MENU, MODOS, ROLES_MENU, TICKETS
+from juego.roles import ARMAS_JUGADOR, CLAVES_ARSENAL
 
-MAX_MILITARES = 32
+MAX_MILITARES = 48
 MAX_NARCOS = 64
+MAX_VEHICULOS = 8
 
 
 class App:
@@ -25,7 +32,12 @@ class App:
         self.hud = Hud(ANCHO, ALTO)
         self.sel = 0
         self.fila = 0
-        self.cfg = dict(nivel=0, militares=6, narcos=9, dificultad=1, rol="fusilero")
+        self.cfg = dict(nivel=0, militares=16, narcos=20, dificultad=1, rol="fusilero", modo="conquista", tickets=0,
+                        veh_mil=2, veh_nar=3, arsenal="estandar", arma="", nombre_nivel="", desc_nivel="",
+                        mision=0, dif_campana=1, densidad=1, dif_ap=1)
+        self.cfg["progreso"] = cargar_progreso()
+        self.cfg["dif_campana"] = self.cfg["progreso"].get("dificultad", 1)
+        self.cfg["mision"] = min(self.cfg["progreso"]["desbloqueada"], len(MISIONES) - 1)
         self.estado = "menu"
         self.tab = False
         self.partida = None
@@ -33,19 +45,85 @@ class App:
         self.preparar(0)
 
     def config_partida(self):
+        d = self._config_base()
+        d["cabezones"] = bool(self.cfg.get("cabezones", False))
+        return d
+
+    def _config_base(self):
         c = self.cfg
-        return dict(militares=c["militares"], narcos=c["narcos"], dificultad=c["dificultad"], rol=c["rol"])
+        if c["modo"] == "apocalipsis":
+            return dict(militares=1, narcos=0, dificultad=1, rol="fusilero", modo="apocalipsis", tickets=0,
+                        veh_mil=0, veh_nar=0, arsenal="estandar", arma="", densidad=c["densidad"],
+                        dif_ap=c["dif_ap"])
+        if c["modo"] == "campana":
+            return dict(militares=None, narcos=None, dificultad=1, rol="fusilero", modo="campana", tickets=0,
+                        veh_mil=None, veh_nar=None, arsenal="estandar", arma="", mision=c["mision"],
+                        dif_campana=c["dif_campana"])
+        return dict(militares=c["militares"], narcos=c["narcos"], dificultad=c["dificultad"], rol=c["rol"],
+                    modo=c["modo"], tickets=c["tickets"], veh_mil=c["veh_mil"], veh_nar=c["veh_nar"],
+                    arsenal=c["arsenal"], arma=c["arma"])
+
+    def niveles(self):
+        if self.cfg["modo"] == "apocalipsis":
+            from juego.apocalipsis import fabrica_apocalipsis
+            return [fabrica_apocalipsis]
+        return MAPAS_ZOMBIES if self.cfg["modo"] == "zombies" else NIVELES
 
     def cambiar(self, paso):
         """Cambia el valor de la fila seleccionada del menu."""
         c = self.cfg
         nombre = FILAS_MENU[self.fila]
+        zomb = c["modo"] == "zombies"
+        if c["modo"] == "apocalipsis" and nombre not in ("Modo",):
+            if nombre == "Narcos":
+                c["densidad"] = (c["densidad"] + (1 if paso > 0 else -1)) % len(DENSIDADES)
+            elif nombre == "Dificultad":
+                c["dif_ap"] = (c["dif_ap"] + (1 if paso > 0 else -1)) % len(DIFICULTADES_AP)
+            self.audio.reproducir("vacio", None, 0.4)
+            return
+        if c["modo"] == "campana" and nombre not in ("Modo",):
+            if nombre == "Escenario":
+                desb = c["progreso"]["desbloqueada"]
+                c["mision"] = (c["mision"] + (1 if paso > 0 else -1)) % (desb + 1)
+                self.preparar(c["mision"])
+            elif nombre == "Dificultad":
+                c["dif_campana"] = (c["dif_campana"] + (1 if paso > 0 else -1)) % 5
+                c["progreso"]["dificultad"] = c["dif_campana"]
+                guardar_progreso(c["progreso"])
+            self.audio.reproducir("vacio", None, 0.4)
+            return
         if nombre == "Escenario":
-            self.preparar((self.sel + (1 if paso > 0 else -1)) % len(NIVELES), reiniciar_cuentas=True)
+            self.preparar((self.sel + (1 if paso > 0 else -1)) % len(self.niveles()), reiniciar_cuentas=True)
         elif nombre == "Militares":
-            c["militares"] = max(1, min(MAX_MILITARES, c["militares"] + paso))
+            c["militares"] = max(1, min(4 if zomb else MAX_MILITARES, c["militares"] + (1 if paso > 0 else -1)
+                                        if zomb else c["militares"] + paso))
+        elif zomb and nombre not in ("Modo", "Dificultad"):
+            pass
         elif nombre == "Narcos":
             c["narcos"] = max(1, min(MAX_NARCOS, c["narcos"] + paso))
+        elif nombre == "Modo":
+            claves = [m[0] for m in MODOS]
+            antes = c["modo"]
+            c["modo"] = claves[(claves.index(c["modo"]) + 1) % len(claves)]
+            cambia_lista = (antes in ("zombies", "campana", "apocalipsis")) or \
+                (c["modo"] in ("zombies", "campana", "apocalipsis"))
+            if c["modo"] == "campana":
+                self.preparar(c["mision"])
+            else:
+                self.preparar(0 if cambia_lista else self.sel, reiniciar_cuentas=True)
+        elif nombre == "Tickets":
+            i = TICKETS.index(c["tickets"]) if c["tickets"] in TICKETS else 0
+            c["tickets"] = TICKETS[(i + (1 if paso > 0 else -1)) % len(TICKETS)]
+        elif nombre == "Vehículos militares":
+            c["veh_mil"] = max(0, min(MAX_VEHICULOS, c["veh_mil"] + (1 if paso > 0 else -1)))
+        elif nombre == "Vehículos narcos":
+            c["veh_nar"] = max(0, min(MAX_VEHICULOS, c["veh_nar"] + (1 if paso > 0 else -1)))
+        elif nombre == "Arsenal":
+            i = CLAVES_ARSENAL.index(c["arsenal"])
+            c["arsenal"] = CLAVES_ARSENAL[(i + (1 if paso > 0 else -1)) % len(CLAVES_ARSENAL)]
+        elif nombre == "Tu arma":
+            i = ARMAS_JUGADOR.index(c["arma"])
+            c["arma"] = ARMAS_JUGADOR[(i + (1 if paso > 0 else -1)) % len(ARMAS_JUGADOR)]
         elif nombre == "Dificultad":
             c["dificultad"] = (c["dificultad"] + (1 if paso > 0 else -1)) % 3
         elif nombre == "Tu rol":
@@ -65,11 +143,36 @@ class App:
         self.sel = i
         self.cfg["nivel"] = i
         self.pantalla_carga("Cargando escenario...")
-        if reiniciar_cuentas:
-            nivel = NIVELES[i]()
-            self.cfg["militares"] = len(nivel.militares)
-            self.cfg["narcos"] = len(nivel.narcos)
-        self.partida = Partida(NIVELES[i], self.audio, preview=True, config=self.config_partida())
+        if self.cfg["modo"] == "campana":
+            self.sel = i
+            self.cfg["mision"] = i
+            self.pantalla_carga(f"Cargando misión {i + 1}: {MISIONES[i]['titulo']}...")
+            self.partida = PartidaCampana(None, self.audio, preview=True, config=self.config_partida())
+            self.cfg["nombre_nivel"] = MISIONES[i]["titulo"]
+            self.cfg["desc_nivel"] = MISIONES[i]["lugar"]
+            self.render.cargar_malla(self.partida.malla)
+            self.audio.ambiente(self.partida.nivel.sonido, 0.25)
+            return
+        lista = self.niveles()
+        clase = PartidaZombies if self.cfg["modo"] == "zombies" else Partida
+        if self.cfg["modo"] == "apocalipsis":
+            clase = PartidaApocalipsis
+            i = 0
+            self.sel = 0
+        if reiniciar_cuentas and self.cfg["modo"] == "zombies":
+            self.cfg["militares"] = 1
+        elif reiniciar_cuentas and self.cfg["modo"] != "apocalipsis":
+            nivel = lista[i]()
+            if self.cfg["modo"] == "conquista":
+                self.cfg["militares"], self.cfg["narcos"] = 16, 20
+            else:
+                self.cfg["militares"] = len(nivel.militares)
+                self.cfg["narcos"] = len(nivel.narcos)
+            self.cfg["veh_mil"] = min(2, sum(1 for v in nivel.vehiculos if v[4] == 0))
+            self.cfg["veh_nar"] = min(3, sum(1 for v in nivel.vehiculos if v[4] == 1))
+        self.partida = clase(lista[i], self.audio, preview=True, config=self.config_partida())
+        self.cfg["nombre_nivel"] = self.partida.nivel.nombre
+        self.cfg["desc_nivel"] = self.partida.nivel.descripcion
         self.render.cargar_malla(self.partida.malla)
         self.audio.ambiente(self.partida.nivel.sonido, 0.25)
 
@@ -78,14 +181,19 @@ class App:
         pygame.mouse.set_visible(not si)
         pygame.mouse.get_rel()
 
-    def iniciar(self):
+    def iniciar(self, briefing=True):
         if not self.partida.preview or self.partida.config != self.config_partida():
             self.preparar(self.sel)
+        if self.cfg["modo"] == "campana" and briefing:
+            self.estado = "briefing"
+            self.t_brief = 0.0
+            return
         self.partida.comenzar()
         self.estado = "jugando"
         self.capturar_raton(True)
 
     def ir_menu(self):
+        self.cfg["progreso"]["alebrijes"] = cargar_progreso().get("alebrijes", [])
         self.audio.detener()
         self.capturar_raton(False)
         self.estado = "menu"
@@ -97,18 +205,30 @@ class App:
         if ev.type == pygame.KEYDOWN:
             k = ev.key
             if self.estado == "menu":
+                if ev.unicode and ev.unicode.isalpha():
+                    self.codigo = (getattr(self, "codigo", "") + ev.unicode.lower())[-12:]
+                    if self.codigo.endswith("chapulin"):
+                        self.cfg["cabezones"] = not self.cfg.get("cabezones", False)
+                        self.codigo = ""
+                        self.audio.reproducir("cancion" if self.cfg["cabezones"] else "vacio", None, 0.8)
+                        self.preparar(self.sel)
                 if k == pygame.K_ESCAPE:
                     return False
                 paso = 5 if (ev.mod & pygame.KMOD_SHIFT) else 1
-                if k in (pygame.K_UP, pygame.K_w):
-                    self.fila = (self.fila - 1) % len(FILAS_MENU)
-                elif k in (pygame.K_DOWN, pygame.K_s):
-                    self.fila = (self.fila + 1) % len(FILAS_MENU)
+                if k in (pygame.K_UP, pygame.K_w, pygame.K_DOWN, pygame.K_s):
+                    d = -1 if k in (pygame.K_UP, pygame.K_w) else 1
+                    self.fila = (self.fila + d) % len(FILAS_MENU)
+                    if self.cfg["modo"] == "campana":
+                        while self.fila not in (0, 1, 9):
+                            self.fila = (self.fila + d) % len(FILAS_MENU)
+                    elif self.cfg["modo"] == "apocalipsis":
+                        while self.fila not in (0, 1, 3, 9):
+                            self.fila = (self.fila + d) % len(FILAS_MENU)
                 elif k in (pygame.K_LEFT, pygame.K_a):
                     self.cambiar(-paso)
                 elif k in (pygame.K_RIGHT, pygame.K_d):
                     self.cambiar(paso)
-                elif k in (pygame.K_1, pygame.K_2, pygame.K_3):
+                elif self.cfg["modo"] != "campana" and pygame.K_1 <= k <= pygame.K_9 and k - pygame.K_1 < len(self.niveles()):
                     self.preparar(k - pygame.K_1, reiniciar_cuentas=True)
                 elif k in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
                     self.iniciar()
@@ -118,6 +238,10 @@ class App:
                     self.capturar_raton(False)
                 elif k == pygame.K_TAB:
                     self.tab = True
+                elif k == pygame.K_l:
+                    # linterna: funciona siempre (a pie, en vehiculo, derribado, en paracaidas)
+                    self.partida.linterna = not self.partida.linterna
+                    self.audio.reproducir("vacio", None, 0.6)
                 else:
                     e.pulsadas.add(k)
             elif self.estado == "pausa":
@@ -129,8 +253,28 @@ class App:
                     self.iniciar()
                 elif k in (pygame.K_m, pygame.K_q):
                     self.ir_menu()
+            elif self.estado == "briefing":
+                if k in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER) and self.t_brief > 0.4:
+                    self.iniciar(briefing=False)
+                elif k == pygame.K_ESCAPE:
+                    self.estado = "menu"
             elif self.estado == "fin":
-                if k in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+                pt = self.partida
+                campana = self.cfg["modo"] == "campana"
+                if campana and k in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+                    if pt.completada and not pt.fallo:
+                        if pt.idx >= len(MISIONES) - 1:
+                            self.ir_menu()
+                        else:
+                            self.preparar(pt.idx + 1)
+                            self.iniciar()
+                    else:
+                        self.preparar(self.sel)
+                        self.iniciar(briefing=False)
+                elif campana and k == pygame.K_r:
+                    self.preparar(self.sel)
+                    self.iniciar(briefing=False)
+                elif k in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
                     self.preparar(self.sel)
                     self.iniciar()
                 elif k == pygame.K_ESCAPE:
@@ -160,8 +304,16 @@ class App:
                 self.estado = "fin"
                 pt.t_mensaje = 0.0
                 self.capturar_raton(False)
-        elif self.estado == "menu":
+                if getattr(pt, "modo", "") == "campana" and pt.completada and not pt.fallo:
+                    prog = self.cfg["progreso"]
+                    prog["alebrijes"] = cargar_progreso().get("alebrijes", [])
+                    prog["desbloqueada"] = max(prog["desbloqueada"], min(pt.idx + 1, len(MISIONES) - 1))
+                    prog["completadas"][str(pt.idx)] = max(prog["completadas"].get(str(pt.idx), -1),
+                                                           self.cfg["dif_campana"])
+                    guardar_progreso(prog)
+        elif self.estado in ("menu", "briefing"):
             pt.actualizar(dt)
+            self.t_brief = getattr(self, "t_brief", 0.0) + dt
         elif self.estado == "fin":
             pt.actualizar(dt)
         e.pulsadas.clear()
@@ -170,10 +322,12 @@ class App:
 
     def dibujar(self):
         pt = self.partida
-        menu = self.estado == "menu"
+        menu = self.estado in ("menu", "briefing")
         self.render.dibujar(pt.escena(ANCHO, ALTO, orbita=menu))
         self.render.post(self.render.ctx.screen, pt.post_params(menu))
-        if menu:
+        if self.estado == "briefing":
+            self.hud.briefing(pt.m, pt.idx, self.cfg["dif_campana"], pt.tiempo)
+        elif menu:
             self.hud.menu(self.cfg, self.fila, pt.tiempo)
         else:
             self.hud.partida(pt, self.tab and self.estado == "jugando")

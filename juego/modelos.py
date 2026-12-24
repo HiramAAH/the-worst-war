@@ -109,6 +109,53 @@ MODELOS_ARMA = {
         pieza((0, -0.03, 0.3), (0.035, 0.09, 0.045), NEGRO),
         pieza((-0.05, 0.12, 0.25), (0.03, 0.06, 0.04), NEGRO),
     ], boca=(0, 0.06, 0.95), mano=(0, -0.02, 0.3), mira=0.12),
+    "ametralladora": dict(piezas=[
+        pieza((0, 0.03, 0.06), (0.06, 0.1, 0.38), OLIVO),
+        pieza((0, 0.045, 0.42), (0.03, 0.03, 0.4), NEGRO),
+        pieza((0, 0.07, 0.3), (0.05, 0.03, 0.16), NEGRO),
+        pieza((0, -0.07, 0.12), (0.11, 0.1, 0.12), c(60, 64, 46)),
+        pieza((0, 0.0, -0.2), (0.05, 0.1, 0.22), NEGRO),
+        pieza((0, -0.05, -0.01), (0.03, 0.09, 0.04), NEGRO, Rx(-0.3)),
+        pieza((0.03, -0.06, 0.58), (0.012, 0.14, 0.012), NEGRO, Rx(0.4)),
+        pieza((-0.03, -0.06, 0.58), (0.012, 0.14, 0.012), NEGRO, Rx(0.4)),
+        pieza((0, 0.105, 0.04), (0.035, 0.04, 0.1), NEGRO),
+    ], boca=(0, 0.045, 0.63), mano=(0, 0.0, 0.3), mira=0.13),
+    "carabina": dict(piezas=[
+        pieza((0, 0.03, 0.06), (0.05, 0.08, 0.28), NEGRO),
+        pieza((0, 0.035, 0.26), (0.05, 0.06, 0.14), GRIS),
+        pieza((0, 0.04, 0.39), (0.02, 0.02, 0.12), NEGRO),
+        pieza((0, 0.0, -0.15), (0.04, 0.08, 0.16), NEGRO),
+        pieza((0, -0.075, 0.11), (0.033, 0.11, 0.055), NEGRO, Rx(0.15)),
+        pieza((0, -0.05, -0.01), (0.03, 0.09, 0.045), NEGRO, Rx(-0.3)),
+        pieza((0, 0.095, 0.08), (0.04, 0.05, 0.07), NEGRO),
+        pieza((0, 0.096, 0.115), (0.03, 0.03, 0.006), (0.9, 0.2, 0.15), emis=0.9),
+    ], boca=(0, 0.04, 0.45), mano=(0, 0.0, 0.26), mira=0.115),
+    "mg": dict(piezas=[
+        pieza((0, 0.04, 0.05), (0.09, 0.12, 0.42), NEGRO),
+        pieza((0, 0.05, 0.55), (0.045, 0.045, 0.7), GRIS),
+        pieza((0, 0.05, 0.92), (0.06, 0.06, 0.06), NEGRO),
+        pieza((0.08, -0.02, 0.1), (0.1, 0.12, 0.14), OLIVO),
+        pieza((0, -0.02, -0.22), (0.03, 0.09, 0.08), NEGRO),
+        pieza((0.06, -0.02, -0.22), (0.03, 0.09, 0.08), NEGRO),
+        pieza((0, 0.12, 0.12), (0.03, 0.05, 0.03), NEGRO),
+    ], boca=(0, 0.05, 0.96), mano=(0.06, -0.02, -0.2), mira=0.13),
+    "revolver": dict(piezas=[
+        pieza((0, 0.045, 0.1), (0.022, 0.025, 0.2), GRIS),
+        pieza((0, 0.035, 0.02), (0.04, 0.045, 0.05), GRIS),
+        pieza((0, -0.02, -0.02), (0.03, 0.09, 0.045), MADERA, Rx(-0.3)),
+    ], boca=(0, 0.045, 0.2), mano=(0, -0.01, 0.03), mira=0.065),
+    "antimaterial": dict(piezas=[
+        pieza((0, 0.03, 0.06), (0.06, 0.1, 0.5), c(150, 135, 100)),
+        pieza((0, 0.045, 0.62), (0.035, 0.035, 0.6), NEGRO),
+        pieza((0, 0.045, 0.94), (0.06, 0.05, 0.08), NEGRO),
+        pieza((0, -0.01, -0.28), (0.055, 0.12, 0.26), c(150, 135, 100)),
+        pieza((0, -0.07, 0.08), (0.04, 0.12, 0.08), NEGRO),
+        pieza((0, -0.05, -0.04), (0.03, 0.09, 0.045), NEGRO, Rx(-0.3)),
+        pieza((0, 0.12, 0.06), (0.05, 0.05, 0.34), NEGRO),
+        pieza((0, 0.12, 0.24), (0.07, 0.07, 0.04), NEGRO),
+        pieza((0.04, -0.08, 0.5), (0.012, 0.18, 0.012), NEGRO, Rx(0.5)),
+        pieza((-0.04, -0.08, 0.5), (0.012, 0.18, 0.012), NEGRO, Rx(0.5)),
+    ], boca=(0, 0.045, 0.98), mano=(0, 0.0, 0.34), mira=0.145),
     "botiquin": dict(piezas=[
         pieza((0, -0.02, 0.06), (0.22, 0.17, 0.09), c(170, 30, 30)),
         pieza((0, -0.02, 0.108), (0.11, 0.035, 0.01), c(235, 235, 230)),
@@ -124,7 +171,7 @@ MODELOS_ARMA = {
 }
 
 # armas que se sostienen con una mano adelante (pose de pistola)
-POSE_CORTA = ("pistola", "botiquin", "radio")
+POSE_CORTA = ("pistola", "revolver", "botiquin", "radio")
 
 
 # ------------------------------------------------------------------ apariencia
@@ -180,6 +227,109 @@ def apariencia_narco(clase="fusilero"):
         a.camisa = random.choice([c(200, 170, 60), c(150, 30, 35), c(230, 230, 225)])
     elif clase == "medico":
         a.camisa = c(225, 225, 220)
+    return a
+
+
+PIELES_ZOMBIE = [c(128, 142, 112), c(150, 150, 128), c(112, 122, 104), c(140, 120, 110), c(98, 110, 92)]
+
+
+def apariencia_zombie(clase="zombie"):
+    """Muertos vivientes: piel gris verdosa, ropa sucia y rasgada."""
+    a = apariencia_narco("fusilero")
+    a.clase = clase
+    a.piel = random.choice(PIELES_ZOMBIE)
+    oscuro = random.uniform(0.45, 0.7)
+    a.camisa = tuple(v * oscuro for v in a.camisa)
+    a.pantalon = tuple(v * oscuro for v in a.pantalon)
+    a.chaleco = None
+    a.gorra = None if random.random() < 0.8 else a.gorra
+    a.paliacate = None
+    a.guantes = a.piel
+    if random.random() < 0.25:
+        # soldado caido convertido
+        a.camisa = c(60, 66, 44)
+        a.pantalon = c(56, 62, 42)
+        a.casco = c(52, 58, 38) if random.random() < 0.5 else None
+    return a
+
+
+def apariencia_guerrilla(clase="fusilero"):
+    """Guerrilla del EJLNZ (ficticia): uniforme de monte gastado, paliacate rojo, botas de hule."""
+    a = apariencia_narco("fusilero")
+    a.clase = clase
+    a.camisa = random.choice([c(92, 84, 58), c(70, 62, 44), c(84, 92, 62), c(105, 88, 60), c(58, 64, 48)])
+    a.pantalon = random.choice([c(60, 66, 46), c(48, 52, 40), c(70, 60, 44)])
+    a.botas = c(20, 20, 20)
+    a.chaleco = c(90, 80, 52) if random.random() < 0.3 else None
+    a.casco = None
+    a.cadena = False
+    a.sombrero = c(200, 178, 120) if random.random() < 0.15 else None
+    a.gorra = random.choice([c(64, 70, 48), c(80, 62, 42), c(30, 30, 30)]) if (a.sombrero is None and random.random() < 0.6) else None
+    a.pasamontanas = random.random() < 0.3
+    a.paliacate = c(160, 24, 26) if (not a.pasamontanas and random.random() < 0.75) else None
+    if clase == "comandante":
+        a.gorra = c(40, 40, 36)
+        a.pasamontanas = True
+        a.paliacate = None
+    return a
+
+
+def apariencia_civil(estilo="hombre"):
+    """Gente del pueblo: huipiles, camisas de manta, rebozos."""
+    a = apariencia_narco("fusilero")
+    a.clase = "civil"
+    a.chaleco = None
+    a.cadena = False
+    a.casco = None
+    a.pasamontanas = False
+    a.paliacate = None
+    a.gorra = None
+    a.sombrero = None
+    if estilo == "mujer":
+        a.camisa = random.choice([c(235, 232, 225), c(200, 40, 60), c(240, 200, 210), c(80, 30, 90)])
+        a.pantalon = random.choice([c(30, 30, 60), c(40, 30, 30), c(120, 30, 40)])
+        a.pelo = c(14, 12, 12)
+    elif estilo == "anciana":
+        a.camisa = c(70, 40, 80)
+        a.pantalon = c(30, 28, 40)
+        a.pelo = c(170, 168, 160)
+    elif estilo == "nino":
+        a.camisa = random.choice([c(240, 240, 235), c(220, 60, 60), c(60, 120, 200)])
+        a.pantalon = c(40, 50, 90)
+        a.pelo = c(14, 12, 12)
+    else:
+        a.camisa = random.choice([c(225, 220, 205), c(150, 120, 90), c(90, 110, 140), c(200, 200, 190)])
+        a.pantalon = random.choice([c(60, 60, 70), c(110, 95, 70), c(40, 50, 80)])
+        a.sombrero = c(205, 185, 130) if random.random() < 0.5 else None
+        a.botas = c(70, 50, 35)
+    return a
+
+
+def apariencia_elite():
+    """Sicarios de elite: equipo tactico negro."""
+    a = apariencia_narco("fusilero")
+    a.camisa = random.choice([c(26, 26, 28), c(40, 40, 38), c(70, 64, 50)])
+    a.pantalon = random.choice([c(30, 30, 32), c(64, 60, 48)])
+    a.botas = c(22, 22, 22)
+    a.chaleco = c(24, 24, 26)
+    a.casco = c(30, 30, 32) if random.random() < 0.4 else None
+    a.gorra = None if a.casco is not None else c(22, 22, 22)
+    a.pasamontanas = random.random() < 0.6
+    a.paliacate = None
+    a.sombrero = None
+    a.cadena = False
+    return a
+
+
+def apariencia_murcielago(clase="fusilero"):
+    """Fuerzas especiales: uniforme oscuro, casco y pasamontanas."""
+    a = apariencia_militar(clase)
+    a.camisa = c(42, 46, 40)
+    a.pantalon = c(38, 42, 36)
+    a.chaleco = c(26, 28, 26)
+    a.casco = c(30, 32, 30)
+    a.pasamontanas = True
+    a.guantes = c(18, 18, 18)
     return a
 
 
@@ -259,6 +409,51 @@ def partes_pierna(ap):
             pieza((0, -0.86, 0.035), (0.17, 0.12, 0.27), ap.botas)]
 
 
+def _f_cuchillo_cocina():
+    return [pieza((0, 0, 0.07), (0.025, 0.03, 0.1), c(60, 40, 28)),
+            pieza((0, 0.012, 0.22), (0.008, 0.045, 0.2), c(200, 202, 206))]
+
+
+def _f_bate():
+    return [pieza((0, 0, 0.05), (0.035, 0.035, 0.16), c(40, 30, 24)),
+            pieza((0, 0, 0.3), (0.05, 0.05, 0.36), c(170, 128, 80)),
+            pieza((0, 0, 0.52), (0.065, 0.065, 0.12), c(160, 118, 72))]
+
+
+def _f_machete(oro=False):
+    hoja = c(232, 190, 60) if oro else c(178, 182, 186)
+    mango = c(110, 20, 30) if oro else c(30, 26, 22)
+    return [pieza((0, 0, 0.06), (0.03, 0.035, 0.13), mango),
+            pieza((0, 0.015, 0.33), (0.008, 0.07, 0.42), hoja, emis=0.6 if oro else 0.0),
+            pieza((0, 0.03, 0.55), (0.008, 0.05, 0.06), hoja, emis=0.6 if oro else 0.0)]
+
+
+def _f_hacha():
+    return [pieza((0, 0, 0.25), (0.035, 0.035, 0.6), c(150, 30, 26)),
+            pieza((0, 0.07, 0.5), (0.02, 0.16, 0.1), c(170, 172, 176)),
+            pieza((0, -0.05, 0.5), (0.025, 0.07, 0.04), c(170, 172, 176))]
+
+
+def _f_tubo():
+    return [pieza((0, 0, 0.26), (0.035, 0.035, 0.56), c(118, 120, 116)),
+            pieza((0, 0, 0.55), (0.05, 0.05, 0.05), c(96, 98, 94))]
+
+
+def _f_sarten():
+    return [pieza((0, 0, 0.1), (0.03, 0.02, 0.22), c(30, 30, 30)),
+            pieza((0, 0, 0.32), (0.22, 0.03, 0.22), c(45, 45, 48))]
+
+
+def _f_martillo():
+    return [pieza((0, 0, 0.12), (0.03, 0.03, 0.28), c(120, 84, 50)),
+            pieza((0, 0.03, 0.27), (0.04, 0.12, 0.05), c(80, 82, 86))]
+
+
+FORMAS_MELEE = {"cuchillo_cocina": _f_cuchillo_cocina, "bate": _f_bate, "machete": _f_machete,
+                "machete_oro": lambda: _f_machete(True), "hacha": _f_hacha, "tubo": _f_tubo,
+                "sarten": _f_sarten, "martillo": _f_martillo}
+
+
 def partes_brazos(ap, modelo, primera=False):
     """Grupo de brazos relativo al pivote de hombros (0, 1.42, 0). El lado derecho es -X.
 
@@ -266,6 +461,15 @@ def partes_brazos(ap, modelo, primera=False):
     Devuelve ({"brazo_d", "brazo_i", "arma"}, boca_local, mira_local).
     """
     manga = ap.camisa
+    if modelo in ("manos", "atado"):
+        # brazos caidos (civiles) o manos atadas a la espalda (rehenes)
+        z = -0.12 if modelo == "atado" else 0.02
+        g = {"brazo_d": [segmento((-0.21, 0, 0), (-0.23, -0.5, z), 0.11, manga),
+                         pieza((-0.22 if modelo == "manos" else -0.08, -0.56, z), (0.08, 0.1, 0.07), ap.piel)],
+             "brazo_i": [segmento((0.21, 0, 0), (0.23, -0.5, z), 0.11, manga),
+                         pieza((0.22 if modelo == "manos" else 0.08, -0.56, z), (0.08, 0.1, 0.07), ap.piel)],
+             "arma": []}
+        return g, (0, 0, 0.3), (0, 0, 0.3)
     if modelo == "rendido":
         g = {"brazo_d": [segmento((-0.21, 0, 0), (-0.25, 0.5, 0.06), 0.11, manga),
                          pieza((-0.25, 0.55, 0.06), (0.08, 0.1, 0.06), ap.piel)],
@@ -278,6 +482,29 @@ def partes_brazos(ap, modelo, primera=False):
              "brazo_i": [segmento((0.21, 0, 0), (0.07, -0.42, -0.17), 0.11, manga)],
              "arma": [pieza((0, -0.44, -0.18), (0.2, 0.06, 0.06), c(230, 230, 230))]}
         return g, (0, 0, 0.3), (0, 0, 0.3)
+    if modelo == "garras":
+        # brazos estirados hacia adelante, como en las peliculas
+        g = {"brazo_d": [segmento((-0.21, 0, 0), (-0.2, -0.05, 0.55), 0.11, manga),
+                         pieza((-0.2, -0.06, 0.6), (0.08, 0.06, 0.12), ap.piel)],
+             "brazo_i": [segmento((0.21, 0, 0), (0.22, 0.02, 0.52), 0.105, manga),
+                         pieza((0.22, 0.01, 0.57), (0.08, 0.06, 0.12), ap.piel)],
+             "arma": []}
+        if primera:
+            g = {"brazo_d": [], "brazo_i": [], "arma": []}
+        return g, (0, 0, 0.6), (0, 0, 0.6)
+    if modelo == "cuchillo" or modelo in FORMAS_MELEE:
+        hoja = FORMAS_MELEE[modelo]() if modelo in FORMAS_MELEE else \
+            [pieza((0, 0.0, 0.08), (0.02, 0.03, 0.1), NEGRO), pieza((0, 0.01, 0.2), (0.01, 0.035, 0.16), c(190, 192, 196))]
+        W = T(-0.06, -0.08, 0.42)
+        mano_d = (W @ np.array((0, -0.02, 0.0, 1), dtype="f4"))[:3]
+        if primera:
+            bd = segmento(mano_d + np.array((-0.05, -0.13, -0.26), dtype="f4"), mano_d, 0.085, manga)
+        else:
+            bd = segmento((-0.21, 0.0, 0.0), mano_d, 0.11, manga)
+        g = {"brazo_d": [bd, pieza(mano_d, (0.08, 0.09, 0.1), ap.guantes)],
+             "brazo_i": [] if primera else [segmento((0.21, 0, 0), (0.28, -0.45, 0.05), 0.105, manga)],
+             "arma": transformar(W, hoja)}
+        return g, (W @ np.array((0, 0, 0.3, 1), dtype="f4"))[:3], (0, 0.05, 0.3)
     if modelo == "tendido":
         g = {"brazo_d": [segmento((-0.21, 0, 0), (-0.3, -0.5, 0.08), 0.11, manga),
                          pieza((-0.31, -0.55, 0.09), (0.08, 0.1, 0.08), ap.guantes)],
@@ -294,7 +521,7 @@ def partes_brazos(ap, modelo, primera=False):
     arma = transformar(W, info["piezas"])
     mano_d = (W @ np.array((0, -0.04, 0.0, 1), dtype="f4"))[:3]
     mano_i = (W @ np.array((*info["mano"], 1), dtype="f4"))[:3]
-    if modelo == "pistola":
+    if modelo in ("pistola", "revolver"):
         mano_i = mano_d + np.array((0.045, -0.01, -0.02), dtype="f4")
     if primera:
         codo_d = mano_d + np.array((-0.05, -0.13, -0.26), dtype="f4")

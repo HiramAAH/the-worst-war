@@ -14,7 +14,7 @@ class Particulas:
     CAMPOS = ("pos", "vel", "esc", "col", "emis", "vida", "vida_max", "grav", "crece", "arrastre",
               "modo", "suelo")
 
-    def __init__(self, cap=7000):
+    def __init__(self, cap=11000):
         self.cap = cap
         self.n = 0
         self.pos = np.zeros((cap, 3), "f4")
@@ -111,7 +111,7 @@ class Particulas:
 class Calcomanias:
     """Manchas de sangre, agujeros de bala y quemaduras; buffer circular."""
 
-    def __init__(self, cap=1400):
+    def __init__(self, cap=3200):
         self.cap = cap
         self.n = 0
         self.i = 0
@@ -248,7 +248,7 @@ class Proyectil:
         self.lanzador = lanzador
         self.t = 0.0
         self.recorrido = 0.0
-        self.armado = 10.0 if tipo == "granada40" else 5.0
+        self.armado = 10.0 if tipo == "granada40" else (0.0 if tipo == "plasma" else 5.0)
 
     @property
     def armada(self):
@@ -285,6 +285,8 @@ class Proyectil:
         d = self.v / (np.linalg.norm(self.v) or 1.0)
         if self.tipo == "cohete":
             return T(*self.p) @ alinear(d) @ S(0.09, 0.09, 0.5), (0.3, 0.33, 0.24, 0.0)
+        if self.tipo == "plasma":
+            return T(*self.p) @ alinear(d) @ S(0.16, 0.16, 0.5), (0.3, 1.0, 0.45, 1.0)
         return T(*self.p) @ alinear(d) @ S(0.06, 0.06, 0.1), (0.55, 0.5, 0.25, 0.0)
 
 

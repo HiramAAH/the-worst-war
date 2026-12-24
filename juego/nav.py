@@ -1,6 +1,8 @@
 """Rejilla de navegacion + A* para los bots."""
 import heapq
 import math
+from array import array
+from collections import deque
 
 import numpy as np
 
@@ -66,11 +68,18 @@ class Navegacion:
 
     def linea_libre(self, x0, z0, x1, z1):
         d = math.hypot(x1 - x0, z1 - z0)
-        pasos = max(1, int(d / (self.celda * 0.4)))
+        c = self.celda
+        pasos = max(1, int(d / (c * 0.5)))
+        fx, fz = (x0 - self.xmin) / c, (z0 - self.zmin) / c
+        sx, sz = (x1 - x0) / c / pasos, (z1 - z0) / c / pasos
+        nx, nz1 = self.nx - 1, self.nz - 1
+        libre = self.libre
         for k in range(pasos + 1):
-            t = k / pasos
-            i, j = self.a_celda(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t)
-            if not self.libre[j * self.nx + i]:
+            i = int(fx + sx * k)
+            j = int(fz + sz * k)
+            i = 0 if i < 0 else (nx if i > nx else i)
+            j = 0 if j < 0 else (nz1 if j > nz1 else j)
+            if not libre[j * self.nx + i]:
                 return False
         return True
 
@@ -137,3 +146,91 @@ class Navegacion:
             puntos.append(actual)
             i = j + 1
         return puntos
+
+    # ------------------------------------------------------------------ campos de flujo
+    def libre_vehiculos(self, radio_celdas=1):
+        """Rejilla con borde para vehiculos: obstaculos engordados."""
+        if getattr(self, "_libre_veh", None) is None:
+            b = self.bloq.copy()
+            r = radio_celdas
+            ext = np.ones((self.nz + 2 * r, self.nx + 2 * r), dtype=bool)
+            ext[r:-r, r:-r] = self.bloq
+            for di in range(-r, r + 1):
+                for dj in range(-r, r + 1):
+                    b |= ext[r + dj:r + dj + self.nz, r + di:r + di + self.nx]
+            pad = np.zeros((self.nz + 2, self.W), dtype=bool)
+            pad[1:-1, 1:-1] = ~b
+            self._libre_veh = pad.ravel().tolist()
+        return self._libre_veh
+
+    def campo(self, x, z, libre=None, maxd=None):
+        """Distancia (en celdas, BFS) desde cada celda hasta (x, z). -1 = inalcanzable."""
+        libre = libre or self.libre_pad
+        W = self.W
+        i, j = self.a_celda(x, z)
+        mejor = None
+        for r in range(0, 14):
+            for di in range(-r, r + 1):
+                for dj in range(-r, r + 1):
+                    if max(abs(di), abs(dj)) != r:
+                        continue
+                    ii, jj = i + di, j + dj
+                    if 0 <= ii < self.nx and 0 <= jj < self.nz and libre[(jj + 1) * W + ii + 1]:
+                        mejor = (ii, jj)
+                        break
+                if mejor:
+                    break
+            if mejor:
+                break
+        dist = array("i", [-1]) * self.N
+        if mejor is None:
+            return dist
+        k0 = (mejor[1] + 1) * W + mejor[0] + 1
+        dist[k0] = 0
+        q = deque([k0])
+        pop, push = q.popleft, q.append
+        while q:
+            k = pop()
+            dk = dist[k] + 1
+            if maxd is not None and dk > maxd:
+                break
+            for n in (k + 1, k - 1, k + W, k - W):
+                if dist[n] < 0 and libre[n]:
+                    dist[n] = dk
+                    push(n)
+        return dist
+
+    def siguiente(self, campo, x, z, pasos=8):
+        """Punto intermedio siguiendo el campo de flujo. Devuelve ((x, z), distancia_restante_m) o None."""
+        W = self.W
+        i, j = self.a_celda(x, z)
+        k = (j + 1) * W + i + 1
+        if campo[k] < 0:
+            mejor, mv = None, 1 << 30
+            for dj in range(-3, 4):
+                for di in range(-3, 4):
+                    n = k + dj * W + di
+                    if 0 <= n < self.N and 0 <= campo[n] < mv:
+                        mejor, mv = n, campo[n] + abs(di) + abs(dj)
+            if mejor is None:
+                return None
+            k = mejor
+        lib = self.libre_pad
+        diag = ((W + 1, 1, W), (W - 1, -1, W), (-W + 1, 1, -W), (-W - 1, -1, -W))
+        inicio = k
+        for _ in range(pasos):
+            mejor, bv = k, campo[k]
+            for dk in (1, -1, W, -W):
+                v = campo[k + dk]
+                if 0 <= v < bv:
+                    mejor, bv = k + dk, v
+            for dk, a, b in diag:
+                v = campo[k + dk]
+                if 0 <= v < bv and lib[k + a] and lib[k + b]:
+                    mejor, bv = k + dk, v
+            if mejor == k:
+                break
+            k = mejor
+        if k == inicio and campo[k] > 0:
+            return None
+        return self.centro(k % W - 1, k // W - 1), campo[k] * self.celda

@@ -1,6 +1,8 @@
 """Sonido sintetizado con numpy (sin archivos externos) y reproduccion posicional estereo."""
 import math
+import os
 import random
+import re
 
 import numpy as np
 import pygame
@@ -158,15 +160,55 @@ class Audio:
     def __init__(self):
         self.ok = pygame.mixer.get_init() is not None
         self.s = {}
+        self.cargados = []
         self.pos = np.zeros(3)
         self.der = np.array((1.0, 0.0, 0.0))
         if not self.ok:
             return
         pygame.mixer.set_num_channels(48)
-        pygame.mixer.set_reserved(2)
+        pygame.mixer.set_reserved(5)
         self.c_amb = pygame.mixer.Channel(0)
         self.c_zum = pygame.mixer.Channel(1)
+        self.c_motor = [pygame.mixer.Channel(k) for k in (2, 3, 4)]
         self._generar()
+        self._cargar_archivos()
+
+    def _cargar_archivos(self):
+        """Sonidos del usuario en la carpeta sonidos/: grito1.wav, dolor_2.ogg, muerte.mp3...
+        El nombre (sin numeros finales) indica el evento; reemplazan al sonido sintetizado."""
+        carpeta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sonidos")
+        if not os.path.isdir(carpeta):
+            return
+        nuevos = {}
+        for archivo in sorted(os.listdir(carpeta)):
+            base, ext = os.path.splitext(archivo)
+            if ext.lower() not in (".wav", ".ogg", ".mp3", ".flac"):
+                continue
+            clave = re.sub(r"[\s_\-]*\d+$", "", base.lower()).strip()
+            try:
+                snd = pygame.mixer.Sound(os.path.join(carpeta, archivo))
+            except pygame.error:
+                continue
+            nuevos.setdefault(clave, []).append(snd)
+        self.s.update(nuevos)
+        self.cargados = sorted(nuevos)
+
+    def motores(self, lista):
+        """lista: [(pos, vol)] de los vehiculos mas cercanos; usa canales reservados en bucle."""
+        if not self.ok or "motor" not in self.s:
+            return
+        for k, ch in enumerate(self.c_motor):
+            if k < len(lista):
+                pos, vol = lista[k]
+                d = np.asarray(pos, dtype="f8") - self.pos
+                dist = float(np.linalg.norm(d))
+                g = vol / (1 + (dist / 30.0) ** 2)
+                pan = float(d @ self.der) / dist if dist > 0.5 else 0.0
+                if not ch.get_busy():
+                    ch.play(self.s["motor"][0], loops=-1)
+                ch.set_volume(min(1.0, g * (1 - 0.7 * max(pan, 0.0))), min(1.0, g * (1 + 0.7 * min(pan, 0.0))))
+            elif ch.get_busy():
+                ch.stop()
 
     def _agregar(self, nombre, x, vol=1.0):
         self.s.setdefault(nombre, []).append(_a_sonido(x, vol))
@@ -179,20 +221,16 @@ class Audio:
             "tirador": (80, 1.0, 0.6, 1.4, 2200, 0.8),
             "pistola": (180, 0.7, 0.2, 0.8, 3200, 0.3),
             "cuerno": (100, 0.9, 0.4, 1.2, 2600, 0.55),
+            "ametralladora": (95, 0.9, 0.45, 1.3, 2400, 0.6),
+            "carabina": (130, 0.75, 0.3, 0.9, 3200, 0.45),
+            "revolver": (110, 0.9, 0.35, 1.2, 2600, 0.5),
+            "antimaterial": (55, 1.2, 0.8, 2.0, 1600, 1.1),
+            "mg": (85, 1.0, 0.5, 1.5, 2200, 0.65),
         }
         for nombre, p in armas.items():
             for _ in range(2):
                 self._agregar(nombre, _disparo(*p))
         self._agregar("explosion", _explosion())
-        for args in ((0.35, 210, 150, "a"), (0.3, 180, 140, "e"), (0.4, 240, 170, "o"), (0.28, 160, 120, "u")):
-            self._agregar("dolor", _reverb(_voz(*args, aspero=0.3, saturar=2.5), 0.4, 0.2), 0.8)
-        for args in ((1.1, 420, 220, "a"), (0.9, 360, 190, "o"), (1.3, 480, 240, "a")):
-            self._agregar("muerte", _reverb(_voz(*args, vib=7, prof=0.05, aspero=0.45, curva=1.6,
-                                                 saturar=3.0, caida=0.35), 0.6, 0.25), 0.9)
-        for f0 in (170, 200, 230):
-            self._agregar("grito", _reverb(_orden(f0), 0.5, 0.2), 0.85)
-        for _ in range(3):
-            self._agregar("tos", _tos(), 0.7)
         for _ in range(3):
             t = _t(0.12)
             self._agregar("paso", _banda(_ruido(len(t)), 80, 600) * np.exp(-t / 0.025), 0.35)
@@ -249,12 +287,56 @@ class Audio:
             hueso = _paso_alto(_ruido(len(t)), 900) * np.exp(-t / 0.02) * (np.random.rand(len(t)) < 0.25)
             humedo = _banda(_ruido(len(t)), 120, 1100) * np.exp(-t / 0.09)
             self._agregar("gore", humedo + hueso * 0.8 + np.sin(2 * np.pi * 70 * t) * np.exp(-t / 0.05), 0.8)
-        # quejido largo de herido / llamada al medico
-        for args in ((0.9, 260, 180, "a"), (1.1, 230, 170, "o")):
-            self._agregar("quejido", _reverb(_voz(*args, vib=5, prof=0.06, aspero=0.5, curva=0.7,
-                                                  saturar=2.2, caida=0.4), 0.5, 0.2), 0.6)
         # vendaje / botiquin: tela rasgada
         t = _t(0.6)
+        # motor de vehiculo (bucle) y choque metalico
+        t = _t(2.0)
+        f = 38 + 3 * np.sin(2 * np.pi * 0.5 * t)
+        fase = 2 * np.pi * np.cumsum(f) / SR
+        motor = (np.sign(np.sin(fase)) * 0.35 + np.sin(fase * 2) * 0.4 + np.sin(fase * 3.01) * 0.2
+                 + _paso_bajo(_ruido(len(t)), 400) * 0.6)
+        self._agregar("motor", _paso_bajo(motor, 900), 0.45)
+        t = _t(0.5)
+        golpe = _banda(_ruido(len(t)), 200, 3000) * np.exp(-t / 0.08) + _tono((420, 910, 1730), 0.5, 0.12) * 0.4
+        self._agregar("choque", golpe, 0.8)
+        # ---- modo zombies
+        t = _t(4.0)
+        campana = sum(np.sin(2 * np.pi * f * t) * np.exp(-t / d) * a for f, d, a in
+                      ((220, 1.8, 1.0), (440 * 1.01, 1.2, 0.5), (552, 0.9, 0.35), (660 * 1.003, 0.7, 0.3),
+                       (110, 2.5, 0.4)))
+        self._agregar("campana", _reverb(campana, 1.6, 0.4, 1800), 0.6)
+        self._agregar("compra", np.concatenate([_tono((1318, 2637), 0.12, 0.05), _tono((1760, 3520), 0.35, 0.12)]), 0.4)
+        t = _t(4.0)
+        caja = np.zeros(len(t))
+        notas = [523, 659, 784, 1046, 784, 659] * 6
+        paso = len(t) // len(notas)
+        for k, f in enumerate(notas):
+            tt = _t(paso / SR)
+            caja[k * paso:k * paso + len(tt)] += np.sin(2 * np.pi * f * tt) * np.exp(-tt / 0.06)
+        self._agregar("caja", _reverb(caja, 0.6, 0.3), 0.35)
+        t = _t(1.2)
+        f = 300 + 900 * t
+        self._agregar("potenciador", _reverb(np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.5)
+                                              + _tono((1200, 1800), 1.2, 0.4) * 0.3, 0.8, 0.4), 0.4)
+        # cancion secreta: melodia en menor sobre bajo, en bucle
+        tempo = 0.25
+        mel = [57, 60, 64, 62, 60, 59, 57, 0, 57, 60, 64, 67, 65, 64, 62, 0,
+               62, 65, 69, 67, 65, 64, 62, 0, 64, 62, 60, 59, 57, 56, 57, 0]
+        bajo = [45, 45, 43, 43, 41, 41, 40, 40]
+        partes = []
+        for k, n in enumerate(mel * 2):
+            tt = _t(tempo)
+            x = np.zeros(len(tt))
+            if n:
+                fr = 440 * 2 ** ((n - 69) / 12)
+                x += (np.sign(np.sin(2 * np.pi * fr * tt)) * 0.25 + np.sin(2 * np.pi * fr * tt) * 0.5) * np.exp(-tt / 0.18)
+            b = bajo[(k // 8) % len(bajo)]
+            fb = 440 * 2 ** ((b - 69) / 12)
+            x += np.sin(2 * np.pi * fb * tt) * 0.45 * np.exp(-tt / 0.3)
+            if k % 2 == 0:
+                x += _paso_bajo(_ruido(len(tt)), 200) * np.exp(-tt / 0.04) * 0.6
+            partes.append(x)
+        self._agregar("cancion", _reverb(np.concatenate(partes), 0.8, 0.25), 0.5)
         self._agregar("venda", _banda(_ruido(len(t)), 1500, 6000) * (0.5 + 0.5 * np.sin(2 * np.pi * 9 * t)) ** 2
                       * np.exp(-t / 0.4), 0.35)
 

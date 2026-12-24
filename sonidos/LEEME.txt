@@ -1,0 +1,23 @@
+SONIDOS PERSONALIZADOS
+======================
+
+Pon aquí archivos .wav, .ogg, .mp3 o .flac. El nombre del archivo (sin los números
+finales) indica el evento; si hay varios con el mismo nombre se elige uno al azar.
+Ejemplos: grito1.wav, grito2.wav, dolor_1.ogg, muerte.mp3
+
+Voces (ahora están en silencio hasta que pongas archivos):
+  grito     -> órdenes y frases de los soldados (se oye cuando aparece un subtítulo)
+  dolor     -> al recibir un balazo
+  muerte    -> al morir
+  quejido   -> herido derribado que se desangra / pide médico
+  tos       -> narcos dentro del gas
+  zombi     -> gruñidos y ataques de los zombis (modo zombis)
+
+También puedes reemplazar los sonidos sintetizados:
+  rifle, subfusil, escopeta, tirador, pistola, cuerno, ametralladora, carabina,
+  revolver, antimaterial, mg, lanzador, cohete, explosion, mortero, motor (bucle),
+  choque, paso, casquillo, recarga, impacto, carne, gore, silbido, radio, latido,
+  venda, campana (cambio de ronda), compra, caja (caja misteriosa),
+  potenciador, cancion (canción secreta, bucle), grillos (ambiente nocturno, bucle), viento (ambiente, bucle)
+
+Los archivos se cargan al iniciar el juego.

@@ -88,7 +88,7 @@ class Fisica:
         self.mins, self.maxs = mins, maxs
         self.ultimo = -1
         for k, c in enumerate(fis):
-            if getattr(c, "dinamica", False):
+            if getattr(c, "dinamica", False) or getattr(c, "grupo", None) is not None:
                 c.idx_fis = k
         self.solida = np.array([c.solida for c in fis], dtype=bool)
         self.bala = np.array([c.bala for c in fis], dtype=bool)
@@ -96,6 +96,7 @@ class Fisica:
         self.color = np.array([c.color for c in fis], dtype="f4").reshape(n, 3)
         s = np.nonzero(self.solida)[0]
         self.s_min, self.s_max = mins[s], maxs[s]
+        self._rejilla_solidos()
 
         # agrupacion por celdas para acelerar los rayos
         grandes, celdas = [], {}
@@ -158,6 +159,18 @@ class Fisica:
         self.solida[k] = self.bala[k] = self.vista[k] = False
         s = np.nonzero(self.solida)[0]
         self.s_min, self.s_max = self.mins[s], self.maxs[s]
+        self._rejilla_solidos()
+
+    def _rejilla_solidos(self, tam=4.0):
+        """Indice espacial de cajas solidas para el movimiento (celdas de 4 m)."""
+        self.r_tam = tam
+        rej = {}
+        for mn, mx in zip(self.s_min.tolist(), self.s_max.tolist()):
+            caja = (mn[0], mn[1], mn[2], mx[0], mx[1], mx[2])
+            for i in range(int(mn[0] // tam), int(mx[0] // tam) + 1):
+                for j in range(int(mn[2] // tam), int(mx[2] // tam) + 1):
+                    rej.setdefault((i, j), []).append(caja)
+        self.rejilla = rej
 
     def visible(self, a, b):
         a = np.asarray(a, dtype="f8")
@@ -172,27 +185,38 @@ class Fisica:
         x += dx
         z += dz
         lo, hi = y_pies + 0.4, y_pies + 1.7
-        mn, mx = self.s_min, self.s_max
-        if len(mn):
-            m = ((mn[:, 1] < hi) & (mx[:, 1] > lo) & (mn[:, 0] < x + radio) & (mx[:, 0] > x - radio)
-                 & (mn[:, 2] < z + radio) & (mx[:, 2] > z - radio))
-            for i in np.nonzero(m)[0]:
-                x0, z0, x1, z1 = mn[i, 0], mn[i, 2], mx[i, 0], mx[i, 2]
-                cx = min(max(x, x0), x1)
-                cz = min(max(z, z0), z1)
-                ddx, ddz = x - cx, z - cz
-                d2 = ddx * ddx + ddz * ddz
-                if d2 > 1e-10:
-                    if d2 < radio * radio:
-                        d = math.sqrt(d2)
-                        x += ddx / d * (radio - d)
-                        z += ddz / d * (radio - d)
-                else:
-                    pen = ((x - x0 + radio, -1, 0), (x1 - x + radio, 1, 0),
-                           (z - z0 + radio, 0, -1), (z1 - z + radio, 0, 1))
-                    p, sx, sz = min(pen)
-                    x += sx * p
-                    z += sz * p
+        tam = self.r_tam
+        rej = self.rejilla
+        i0, i1 = int((x - radio) // tam), int((x + radio) // tam)
+        j0, j1 = int((z - radio) // tam), int((z + radio) // tam)
+        if i0 == i1 and j0 == j1:
+            cand = rej.get((i0, j0), ())
+        else:
+            vistos = {}
+            for i in range(i0, i1 + 1):
+                for j in range(j0, j1 + 1):
+                    for c in rej.get((i, j), ()):
+                        vistos[id(c)] = c
+            cand = vistos.values()
+        r2 = radio * radio
+        for x0, y0, z0, x1, y1, z1 in cand:
+            if y0 >= hi or y1 <= lo or x0 >= x + radio or x1 <= x - radio or z0 >= z + radio or z1 <= z - radio:
+                continue
+            cx = x0 if x < x0 else (x1 if x > x1 else x)
+            cz = z0 if z < z0 else (z1 if z > z1 else z)
+            ddx, ddz = x - cx, z - cz
+            d2 = ddx * ddx + ddz * ddz
+            if d2 > 1e-10:
+                if d2 < r2:
+                    d = math.sqrt(d2)
+                    x += ddx / d * (radio - d)
+                    z += ddz / d * (radio - d)
+            else:
+                pen = ((x - x0 + radio, -1, 0), (x1 - x + radio, 1, 0),
+                       (z - z0 + radio, 0, -1), (z1 - z + radio, 0, 1))
+                p, sx, sz = min(pen)
+                x += sx * p
+                z += sz * p
         xmin, xmax, zmin, zmax = self.limites
         return min(max(x, xmin + radio), xmax - radio), min(max(z, zmin + radio), zmax - radio)
 

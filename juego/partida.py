@@ -1,4 +1,4 @@
-﻿"""Una partida de escaramuza: militares contra narcos, una vida por soldado."""
+"""Una partida de escaramuza: militares contra narcos, una vida por soldado."""
 import math
 import random
 
@@ -10,11 +10,14 @@ from .config import (COLOR_EQUIPO, FOV_BASE, FOV_VM, MILITARES, NARCOS, SENSIBIL
 from .efectos import (TRANSPARENTE, SANGRE, Calcomanias, Granada, NubeGas, Particulas, Proyectil,
                       Trazadoras)
 from .fisica import Fisica
-from .gore import SANGRE_COL, SANGRE_OSC, Trozos
+from .guerra import ModoGuerra
+from .gore import SANGRE_COL, SANGRE_OSC, Trozos, grupo_visceras
 from .mat import (Rx, Ry, Rz, S, T, a_columnas, direccion, mirar, normalizar, perspectiva, perturbar)
 from .modelos import empaquetar, pieza
 from .nav import Navegacion
 from .personaje import ALIAS, APELLIDOS, CARNE, HUESO, PUNTO_CHORRO, Soldado
+from . import personaje as _personaje
+from . import secretos
 from .render import malla_cajas, malla_terreno
 from .roles import NOMBRE_ROL, asignar_roles
 
@@ -55,9 +58,11 @@ class Barril:
         self.C = _BARRIL[1].copy()
 
 
-class Partida:
+class Partida(ModoGuerra):
+    sin_fin = False      # modo zombies: no hay victoria por eliminar al rival
     def __init__(self, fabrica_nivel, audio, preview=True, config=None):
-        cfg = dict(militares=None, narcos=None, dificultad=1, rol="fusilero")
+        cfg = dict(militares=None, narcos=None, dificultad=1, rol="fusilero", modo="conquista", tickets=0,
+                   arsenal="estandar", arma="", veh_mil=None, veh_nar=None)
         cfg.update(config or {})
         self.config = cfg
         self.dificultad = DIFICULTADES[cfg["dificultad"]][1]
@@ -66,7 +71,7 @@ class Partida:
         self.preview = preview
         self.fis = Fisica(n.cajas, n.terreno, n.limites, n.suelo_color)
         self.nav = Navegacion(self.fis, n.limites, n.celda_nav)
-        partes = [malla_cajas([c for c in n.cajas if not c.dinamica])]
+        partes = [malla_cajas([c for c in n.cajas if not c.dinamica and c.grupo is None])]
         if n.terreno is not None:
             partes.append(malla_terreno(n.terreno, n.color_terreno))
         self.malla = np.concatenate(partes)
@@ -87,6 +92,9 @@ class Partida:
         self._crear_soldados()
         self.jugador = self.militares[0]
         self.jugador.es_jugador = True
+        _personaje.CABEZONES[0] = bool(cfg.get("cabezones", False))
+        self._iniciar_guerra()
+        secretos.poner_pinatas(self)
         self.estado = "jugando"
         self.t_estado = 0.0
         self.tiempo = 0.0
@@ -98,6 +106,7 @@ class Partida:
         self.fov = FOV_BASE
         self.dano_pantalla = self.flash = self.temblor = self.estatica = self.gas_vista = 0.0
         self.vm_kick = 0.0
+        self.vm_golpe = 0.0      # golpe cuerpo a cuerpo (1 -> 0)
         self.t_impacto = 0.0
         self.t_grito = 0.0
         self.t_latido = 0.0
@@ -163,8 +172,11 @@ class Partida:
         n, cfg = self.nivel, self.config
         nm = max(1, cfg["militares"] or len(n.militares))
         nn = max(1, cfg["narcos"] or len(n.narcos))
-        pos_m = self._puntos(n.militares, nm, True)
-        pos_n = self._puntos(n.narcos, nn, False)
+        if cfg["modo"] == "conquista" and n.puntos:
+            pos_m, pos_n = self._puntos_conquista(nm, nn)
+        else:
+            pos_m = self._puntos(n.militares, nm, True)
+            pos_n = self._puntos(n.narcos, nn, False)
         roles = asignar_roles(len(pos_m))
         rol_j = cfg["rol"]
         if rol_j in roles:
@@ -178,8 +190,9 @@ class Partida:
         for i, (x, z, yaw) in enumerate(pos_m):
             clase = roles[i]
             rango = "Tte." if clase == "comandante" else ("Cabo" if i < 3 else "Sdo.")
-            s = Soldado(MILITARES, x, z, yaw, f"{rango} {apellidos[i]}", clase, "militar",
-                        mult_reserva=1 if i == 0 else 2)
+            s = Soldado(MILITARES, x, z, yaw, f"{rango} {apellidos[i]}", clase,
+                        "asalto" if cfg["modo"] == "conquista" else "militar",
+                        mult_reserva=1 if i == 0 else 2, arsenal=cfg["arsenal"], primaria=cfg["arma"] if i == 0 else "")
             self.militares.append(s)
         # roles narcos: los especiales van a los que pueden moverse
         roles_n = asignar_roles(len(pos_n))
@@ -191,12 +204,38 @@ class Partida:
             clases[i] = r
         alias = self._nombres(ALIAS, len(pos_n))
         for i, (x, z, yaw, rol, yf) in enumerate(pos_n):
-            self.narcos.append(Soldado(NARCOS, x, z, yaw, alias[i], clases[i], rol, y_fija=yf, mult_reserva=3))
+            self.narcos.append(Soldado(NARCOS, x, z, yaw, alias[i], clases[i], rol, y_fija=yf, mult_reserva=3,
+                                       arsenal=cfg["arsenal"]))
         self.soldados = self.militares + self.narcos
         for s in self.soldados:
             if not s.estatico:
                 s.y = self.fis.altura(s.x, s.z)
             s.ia = ia.EstadoIA(s.rol, s.x, s.z, s.yaw)
+
+    def _puntos_conquista(self, nm, nn):
+        """Militares en su base; narcos en su base y en los puntos que ya controlan."""
+        n = self.nivel
+        base_m = next((p for p in n.puntos if p.get("base") and p.get("dueno") == MILITARES), n.puntos[0])
+        narcos = [p for p in n.puntos if p.get("dueno") == NARCOS] or [n.puntos[-1]]
+        pos_m, pos_n = [], []
+        for i in range(nm):
+            x, z = self._libre_cerca(base_m["x"], base_m["z"], base_m.get("radio", 12) * 0.8)
+            pos_m.append((x, z, math.atan2(n.centro[0] - x, n.centro[1] - z)))
+        for i in range(nn):
+            p = narcos[i % len(narcos)]
+            x, z = self._libre_cerca(p["x"], p["z"], p.get("radio", 12) * 0.8)
+            pos_n.append((x, z, math.atan2(n.centro[0] - x, n.centro[1] - z), "asalto", None))
+        return pos_m, pos_n
+
+    def _libre_cerca(self, cx, cz, radio):
+        for _ in range(40):
+            a = random.uniform(0, 2 * math.pi)
+            r = math.sqrt(random.random()) * radio
+            x, z = cx + math.cos(a) * r, cz + math.sin(a) * r
+            if self.nav.es_libre(*self.nav.a_celda(x, z)):
+                return x, z
+        c = self.nav.libre_cercana(*self.nav.a_celda(cx, cz), 20)
+        return self.nav.centro(*c) if c else (cx, cz)
 
     def comenzar(self):
         self.preview = False
@@ -335,6 +374,9 @@ class Partida:
 
     # =============================================================== combate
     def boca(self, s):
+        v = s.vehiculo
+        if v is not None and s.asiento == v.idx_artillero:
+            return v.boca_mg()
         if s.es_jugador and not self.tercera and self.boca_vm is not None:
             return self.boca_vm
         return s.boca()
@@ -350,6 +392,7 @@ class Partida:
         dd = np.asarray(d, dtype="f8")
         if s.es_jugador:
             self.stats["disparos"] += 1
+            secretos.disparo(self, s, dd)
         if tipo.proyectil:
             dp = perturbar(dd, max(0.0, tipo.dispersion + extra))
             salida = boca + dp * 0.1
@@ -388,8 +431,15 @@ class Partida:
         t_m, normal, color = self.fis.rayo(ojo, d, tipo.alcance)
         idx_caja = self.fis.ultimo
         victima, t_v = None, t_m
+        veh = None
+        for v in self.vehiculos:
+            if v is s.vehiculo:
+                continue
+            tv = v.rayo(ojo, d, t_v)
+            if tv is not None and tv < t_v:
+                veh, t_v = v, tv
         for e in self.soldados:
-            if e is s or e.equipo == s.equipo:  # sin fuego amigo de balas (como en Ravenfield)
+            if e is s or e.equipo == s.equipo or e.oculto:  # sin fuego amigo de balas (como en Ravenfield)
                 continue
             t = e.rayo(ojo, d, t_v)
             if t is not None and t < t_v:
@@ -397,7 +447,14 @@ class Partida:
         fin = ojo + d * t_v
         if traza and (s.es_jugador or random.random() < 0.55):
             self.traz.agregar(boca, fin)
-        if victima is not None:
+        if victima is None and veh is not None:
+            if veh.equipo != s.equipo or veh.equipo is None:
+                mult = 0.6 if tipo.clave == "antimaterial" else veh.t["blindaje"]
+                self.danar_vehiculo(veh, tipo.dano * mult, s, fin)
+            self.part.emitir(fin, 6, vel=-d * 3, disp=2.0, tam=(0.015, 0.035), color=(1, 0.85, 0.5),
+                             vida=(0.05, 0.2), emis=1.0, grav=6)
+            self.audio.reproducir("rebote", fin, vol=0.5, alcance=14)
+        elif victima is not None:
             zona = victima.zona_impacto(fin)
             caida = max(0.6, 1.0 - t_v / tipo.alcance * 0.5)
             self.herir(victima, tipo.dano * caida, s, zona, fin, d, arma=tipo, dist=t_v)
@@ -434,10 +491,38 @@ class Partida:
                     e.ia.alerta = 1.0
 
     def _sangre(self, punto, d, n, suelo, fuerza=1.0):
-        self.part.emitir(punto, n, vel=d * 3 * fuerza + (0, 1.2, 0), disp=1.5 * fuerza, tam=(0.025, 0.06),
-                         color=SANGRE_COL, vida=(0.4, 1.3), grav=9.8, modo=SANGRE, suelo=suelo)
-        self.part.emitir(punto, max(2, n // 5), vel=d * 0.8, disp=0.4, tam=(0.12, 0.22), color=(0.5, 0.05, 0.05),
-                         alfa=0.45, vida=(0.25, 0.5), modo=TRANSPARENTE, crece=1.5)
+        n = int(n * 1.8)
+        self.part.emitir(punto, n, vel=d * 3.6 * fuerza + (0, 1.3, 0), disp=1.7 * fuerza, tam=(0.025, 0.07),
+                         color=SANGRE_COL, vida=(0.5, 1.6), grav=9.8, modo=SANGRE, suelo=suelo)
+        # chorro de salida: la sangre sale por detras del impacto
+        self.part.emitir(punto, n // 2, vel=d * 6.5 * fuerza + (0, 0.6, 0), disp=0.9, tam=(0.02, 0.05),
+                         color=(0.36, 0.01, 0.01), vida=(0.4, 1.1), grav=9.8, modo=SANGRE, suelo=suelo)
+        self.part.emitir(punto, max(3, n // 4), vel=d * 0.9, disp=0.5, tam=(0.14, 0.28), color=(0.48, 0.03, 0.03),
+                         alfa=0.55, vida=(0.3, 0.7), modo=TRANSPARENTE, crece=1.8)
+
+    def _visceras(self, p, d, n, sangra=3.5):
+        """Lanza entranas, carne y astillas de hueso como trozos fisicos."""
+        p = np.asarray(p, "f8")
+        d = np.asarray(d, "f8")
+        for _ in range(n):
+            M = np.eye(4)
+            M[:3, 3] = p + np.random.normal(0, 0.08, 3)
+            vel = d * random.uniform(1.5, 4.5) + np.random.normal(0, 1.4, 3) + (0, random.uniform(1.0, 3.2), 0)
+            self.trozos.agregar(grupo_visceras(), M, (0, 0, 0), vel, giro=random.uniform(4, 12),
+                                sangra=sangra, radio=0.05)
+
+    def _herida_cuerpo(self, v, punto, tam):
+        """Mancha de herida pegada al cuerpo (se ve en el cadaver)."""
+        if len(v.heridas) >= 14 or v.desintegrado:
+            return
+        try:
+            inv = np.linalg.inv(v.marco("sup"))
+        except np.linalg.LinAlgError:
+            return
+        loc = (inv @ np.array((*punto, 1.0)))[:3]
+        if not (-0.4 < loc[0] < 0.4 and 0.6 < loc[1] < 1.85 and -0.35 < loc[2] < 0.35):
+            return
+        v.heridas.append((tuple(float(c) for c in loc), tam))
 
     def herir(self, v, dano, atacante, zona, punto, d, arma=None, dist=0.0, origen=None):
         """origen = (punto, radio) de una explosion."""
@@ -454,9 +539,38 @@ class Partida:
         d = np.asarray(d, dtype="f8")
         suelo = v.y + 0.012
         self._sangre(punto, d, 12 + (14 if zona == "cabeza" else 0) + int(min(real, 80) * 0.2), suelo)
-        t, normal, _ = self.fis.rayo(punto, d, 2.8)
+        if zona in ("torso", "cabeza"):
+            self._herida_cuerpo(v, punto, random.uniform(0.06, 0.1) + min(real, 80) * 0.0008)
+        # salpicadura en la pared de atras (varias manchas, mas grandes con mas dano)
+        t, normal, _ = self.fis.rayo(punto, d, 3.6)
         if normal is not None and zona != "explosion":
-            self.calc.superficie(punto + d * t, normal, random.uniform(0.25, 0.6), SANGRE_OSC)
+            base = punto + d * t
+            self.calc.superficie(base, normal, random.uniform(0.35, 0.8) + min(real, 80) * 0.006, SANGRE_OSC)
+            for _ in range(random.randint(1, 3)):
+                off = np.random.normal(0, 0.25, 3)
+                off -= normal * float(off @ normal)
+                self.calc.superficie(base + off, normal, random.uniform(0.12, 0.3), SANGRE_OSC)
+        # manchas en el suelo bajo la herida
+        if random.random() < 0.6:
+            gx, gz = punto[0] + random.gauss(0, 0.3), punto[2] + random.gauss(0, 0.3)
+            gy = (v.y if v.estatico else self.fis.altura(gx, gz)) + 0.013
+            gs = random.uniform(0.18, 0.4)
+            self.calc.agregar((gx, gy, gz), (gs, 0.006, gs * random.uniform(0.6, 1.2)), SANGRE_OSC)
+        # torso reventado por impactos muy fuertes (escopeta cerca, calibres grandes)
+        if zona == "torso" and real >= 50 and not v.eviscerado and random.random() < 0.55:
+            v.eviscerado = True
+            self._visceras(v.pecho() + (0, -0.2, 0), d, random.randint(2, 4))
+            self.audio.reproducir("gore", v.pecho(), vol=0.9, alcance=16)
+        # piernas arrancadas por armas pesadas o escopeta a quemarropa
+        if zona == "piernas" and arma is not None and v.vivo and \
+                ((arma.clave == "escopeta" and dist < 6 and random.random() < 0.35)
+                 or (arma.dano >= 45 and random.random() < 0.25)):
+            lado = random.choice(("pierna_d", "pierna_i"))
+            if lado not in v.perdidos:
+                self.desprender(v, lado, d * 3 + (0, 1.5, 0))
+                if v.vida > 0 and not v.derribado and v.clase != "zombie":
+                    v.vida = min(v.vida, 20.0)
+                    v.sangrado = 4.0
         self.audio.reproducir("carne", punto, vol=0.8, alcance=10)
         self._salpicar_lente(punto, 0.6)
         v.supresion = 1.0
@@ -471,7 +585,7 @@ class Partida:
             return
         if v.vida <= 0:
             exceso = -v.vida
-            mortal = (zona == "cabeza" or exceso > 60 or v.arrestado or v.rendido
+            mortal = (zona == "cabeza" or exceso > 60 or v.arrestado or v.rendido or v.clase == "zombie"
                       or (origen is not None and float(np.linalg.norm(v.pecho() - origen[0])) < origen[1] * 0.5))
             if mortal:
                 self.matar(v, atacante, zona, d, arma=arma, dist=dist, origen=origen)
@@ -485,7 +599,7 @@ class Partida:
         if v.t_dolor <= 0:
             v.t_dolor = 0.7
             self.audio.reproducir("dolor", v.ojo(), vol=0.9, alcance=20)
-            if not v.es_jugador and random.random() < 0.35:
+            if not v.es_jugador and v.clase != "zombie" and random.random() < 0.35:
                 self.decir(v, random.choice(ia.FRASES["herido_mil" if v.equipo == MILITARES else "herido_narco"]))
         if not v.es_jugador and atacante is not None and atacante.equipo != v.equipo and v.activo:
             v.ia.ult_pos = (atacante.x, atacante.z)
@@ -496,6 +610,8 @@ class Partida:
 
     # --------------------------------------------------------------- heridas
     def derribar(self, v, atacante, d):
+        if v.vehiculo is not None:
+            self.bajar(v, forzado=True)
         self._soltar_arma(v, d)
         v.derribado = True
         v.vida = 30.0
@@ -611,8 +727,12 @@ class Partida:
                 s.t_goteo -= dt
                 if s.t_goteo <= 0:
                     s.t_goteo = 0.35 / (s.sangrado + 0.6)
-                    self.part.emitir(s.pecho(), 1, vel=(0, -0.5, 0), disp=0.2, tam=(0.03, 0.05),
+                    self.part.emitir(s.pecho(), 2, vel=(0, -0.5, 0), disp=0.25, tam=(0.03, 0.06),
                                      color=SANGRE_COL, vida=(1, 2), grav=9.8, modo=SANGRE, suelo=s.y + 0.012)
+                    if random.random() < 0.35:
+                        gs = random.uniform(0.12, 0.3) + 0.06 * s.sangrado
+                        self.calc.agregar((s.x + random.gauss(0, 0.2), s.y + 0.013, s.z + random.gauss(0, 0.2)),
+                                          (gs, 0.006, gs * random.uniform(0.6, 1.6)), SANGRE_OSC)
         # latido del jugador
         if j.vivo and (j.derribado or j.vida < 30):
             self.t_latido -= dt
@@ -638,10 +758,10 @@ class Partida:
         cam = self.audio.pos
         dvec = np.asarray(p, "f8") - cam
         dist = float(np.linalg.norm(dvec))
-        if dist > 3.2 or dist < 1e-3 or float(dvec @ self.cam_dir) / dist < 0.2:
+        if dist > 4.5 or dist < 1e-3 or float(dvec @ self.cam_dir) / dist < 0.15:
             return
-        if random.random() < fuerza * (1 - dist / 3.2):
-            self._gotas_lente(int(1 + fuerza * 4 * (1 - dist / 3.2)))
+        if random.random() < fuerza * 1.4 * (1 - dist / 4.5):
+            self._gotas_lente(int(1 + fuerza * 6 * (1 - dist / 4.5)))
 
     def _gotas_lente(self, n):
         for _ in range(n):
@@ -677,9 +797,15 @@ class Partida:
         if chorro and parte != "torso":
             v.chorros.append([parte, random.uniform(3.5, 6.5)])
         p = (W @ np.array((*centro, 1.0)))[:3]
-        self._sangre(p, normalizar(np.asarray(vel, "f8")), 30, self.fis.altura(p[0], p[2]) + 0.012, 1.4)
-        self.part.emitir(p, 6, vel=np.asarray(vel) * 0.4 + (0, 2, 0), disp=2.0, tam=(0.03, 0.07), color=CARNE,
-                         vida=(1.5, 3), grav=9.8, suelo=self.fis.altura(p[0], p[2]) + 0.03)
+        self._sangre(p, normalizar(np.asarray(vel, "f8")), 40, self.fis.altura(p[0], p[2]) + 0.012, 1.6)
+        self.part.emitir(p, 14, vel=np.asarray(vel) * 0.4 + (0, 2, 0), disp=2.2, tam=(0.03, 0.08), color=CARNE,
+                         vida=(3, 6), grav=9.8, suelo=self.fis.altura(p[0], p[2]) + 0.03)
+        self.part.emitir(p, 5, vel=np.asarray(vel) * 0.4 + (0, 2, 0), disp=2.0, tam=(0.02, 0.05), color=HUESO,
+                         vida=(3, 6), grav=9.8, suelo=self.fis.altura(p[0], p[2]) + 0.03)
+        self._visceras(p, normalizar(np.asarray(vel, "f8")), random.randint(1, 2), sangra=2.5)
+        gy = self.fis.altura(p[0], p[2]) + 0.014
+        s0 = random.uniform(0.5, 0.9)
+        self.calc.agregar((p[0], gy, p[2]), (0.2, 0.006, 0.2), SANGRE_OSC, objetivo=(s0, 0.006, s0), tasa=0.6)
         self.audio.reproducir("gore", p, vol=0.9, alcance=16)
         self._salpicar_lente(p, 1.0)
         if v.equipo == NARCOS or v.equipo == MILITARES:
@@ -693,12 +819,20 @@ class Partida:
         v.perdidos.add("cabeza")
         v.chorros.append(["cabeza", random.uniform(4, 7)])
         suelo = v.y + 0.012
-        self.part.emitir(p, 70, vel=d * 5 + (0, 1.5, 0), disp=2.6, tam=(0.03, 0.08), color=SANGRE_COL,
-                         vida=(0.6, 1.6), grav=9.8, modo=SANGRE, suelo=suelo)
-        self.part.emitir(p, 14, vel=d * 4 + (0, 2, 0), disp=2.5, tam=(0.03, 0.06), color=CARNE,
-                         vida=(2, 4), grav=9.8, suelo=suelo + 0.02)
-        self.part.emitir(p, 8, vel=d * 4 + (0, 2, 0), disp=2.5, tam=(0.02, 0.04), color=HUESO,
-                         vida=(2, 4), grav=9.8, suelo=suelo + 0.02)
+        self.part.emitir(p, 140, vel=d * 5.5 + (0, 1.5, 0), disp=3.0, tam=(0.03, 0.09), color=SANGRE_COL,
+                         vida=(0.6, 1.8), grav=9.8, modo=SANGRE, suelo=suelo)
+        self.part.emitir(p, 30, vel=d * 4.5 + (0, 2, 0), disp=2.8, tam=(0.03, 0.07), color=CARNE,
+                         vida=(4, 8), grav=9.8, suelo=suelo + 0.02)
+        self.part.emitir(p, 16, vel=d * 4.5 + (0, 2, 0), disp=2.8, tam=(0.02, 0.05), color=HUESO,
+                         vida=(4, 8), grav=9.8, suelo=suelo + 0.02)
+        self.part.emitir(p, 10, vel=d * 3 + (0, 1.5, 0), disp=2.0, tam=(0.03, 0.05), color=(0.85, 0.7, 0.68),
+                         vida=(4, 8), grav=9.8, suelo=suelo + 0.02)
+        self._visceras(p, d, random.randint(2, 3), sangra=2.0)
+        for _ in range(3):
+            q = p + d * random.uniform(0.8, 2.6) + np.random.normal(0, 0.5, 3)
+            gy = self.fis.altura(q[0], q[2]) + 0.014
+            s0 = random.uniform(0.3, 0.7)
+            self.calc.agregar((q[0], gy, q[2]), (s0, 0.006, s0 * random.uniform(0.5, 1.4)), SANGRE_OSC)
         self.part.emitir(p, 8, vel=d * 1.5, disp=0.6, tam=(0.2, 0.35), color=(0.45, 0.04, 0.04), alfa=0.5,
                          vida=(0.4, 0.8), modo=TRANSPARENTE, crece=1.6)
         t, normal, _ = self.fis.rayo(p, d, 4.0)
@@ -729,29 +863,38 @@ class Partida:
         v.desintegrado = True
         v.chorros = []
         suelo = self.fis.altura(base[0], base[2]) + 0.012
-        self.part.emitir(base, 110, vel=(0, 3, 0), disp=5, tam=(0.03, 0.09), color=SANGRE_COL,
-                         vida=(0.6, 1.8), grav=9.8, modo=SANGRE, suelo=suelo)
-        self.part.emitir(base, 30, vel=(0, 4, 0), disp=5, tam=(0.03, 0.08), color=CARNE, vida=(2, 5),
+        self.part.emitir(base, 220, vel=(0, 3, 0), disp=6, tam=(0.03, 0.1), color=SANGRE_COL,
+                         vida=(0.6, 2.0), grav=9.8, modo=SANGRE, suelo=suelo)
+        self.part.emitir(base, 70, vel=(0, 4, 0), disp=6, tam=(0.03, 0.09), color=CARNE, vida=(5, 10),
                          grav=9.8, suelo=suelo + 0.02)
-        self.part.emitir(base, 10, vel=(0, 4, 0), disp=4, tam=(0.02, 0.05), color=HUESO, vida=(2, 5),
+        self.part.emitir(base, 25, vel=(0, 4, 0), disp=5, tam=(0.02, 0.06), color=HUESO, vida=(5, 10),
                          grav=9.8, suelo=suelo + 0.02)
+        self._visceras(base, np.array((0.0, 1.0, 0.0)), random.randint(5, 8), sangra=4.0)
+        for _ in range(6):
+            q = base + np.random.normal(0, 2.2, 3)
+            gy = self.fis.altura(q[0], q[2]) + 0.014
+            s0 = random.uniform(0.4, 1.0)
+            self.calc.agregar((q[0], gy, q[2]), (s0, 0.006, s0 * random.uniform(0.5, 1.5)), SANGRE_OSC)
         self.part.emitir(base, 10, vel=(0, 1, 0), disp=1.5, tam=(0.3, 0.6), color=(0.4, 0.03, 0.03), alfa=0.55,
                          vida=(0.5, 1.0), modo=TRANSPARENTE, crece=1.4)
-        s = random.uniform(2.0, 2.8)
+        s = random.uniform(3.0, 4.2)
         self.calc.agregar((base[0], suelo + 0.002, base[2]), (0.3, 0.006, 0.3), SANGRE_OSC,
-                          objetivo=(s, 0.006, s), tasa=2.0)
+                          objetivo=(s, 0.006, s), tasa=2.5)
         self.audio.reproducir("gore", base, vol=1.0, alcance=20)
         self._salpicar_lente(base, 2.0)
         self.stats["desmembrados"] += 1
 
     def _gore_explosion(self, v, origen, radio):
         dist = float(np.linalg.norm(v.pecho() - origen))
-        if dist < radio * 0.22:
+        if dist < radio * 0.3:
             self.desintegrar(v, origen)
-        elif dist < radio * 0.55:
+        elif dist < radio * 0.7:
+            if not v.eviscerado and random.random() < 0.55:
+                v.eviscerado = True
+                self._visceras(v.pecho(), normalizar(v.pecho() - origen), random.randint(2, 4))
             opciones = [p for p in EXTREMIDADES + ["cabeza"] if p not in v.perdidos]
             random.shuffle(opciones)
-            for parte in opciones[:random.choice((1, 1, 2, 2, 3))]:
+            for parte in opciones[:random.choice((1, 2, 2, 3, 3, 4))]:
                 grupo, marco, centro = v.grupo_local(parte)
                 if grupo is None:
                     continue
@@ -761,6 +904,10 @@ class Partida:
 
     # --------------------------------------------------------------- muerte
     def matar(self, v, atacante, zona, d, arma=None, dist=0.0, origen=None):
+        if v.vehiculo is not None:
+            self.bajar(v, forzado=True)
+        if self.conq.activo and v.vivo:
+            self.conq.tickets[v.equipo] = max(0, self.conq.tickets[v.equipo] - 1)
         era_derribado = v.derribado
         injusto = ((v.rendido or (v.derribado and origen is None)) and atacante is not None
                    and atacante.equipo == MILITARES)
@@ -777,10 +924,25 @@ class Partida:
         v.agachado = False
         # gore
         if zona == "cabeza" and arma is not None:
-            if arma.clave == "escopeta" and dist < 7:
+            if arma.clave == "escopeta" and dist < 11:
                 self.reventar_cabeza(v, d)
-            elif arma.clave == "tirador" or (arma.dano >= 30 and random.random() < 0.12):
+            elif arma.clave == "tirador":
+                if random.random() < 0.55:
+                    self.reventar_cabeza(v, d)
+                else:
+                    self.desprender(v, "cabeza", d * random.uniform(5, 8) + (0, 2.5, 0))
+            elif arma.dano >= 30 and random.random() < 0.35:
+                self.reventar_cabeza(v, d)
+            elif arma.dano >= 30 and random.random() < 0.2:
                 self.desprender(v, "cabeza", d * random.uniform(5, 8) + (0, 2.5, 0))
+        elif zona == "torso" and arma is not None and not v.eviscerado and \
+                ((arma.clave == "escopeta" and dist < 8) or (arma.dano >= 45 and random.random() < 0.4)
+                 or random.random() < 0.08):
+            v.eviscerado = True
+            self._visceras(v.pecho() + (0, -0.2, 0), d, random.randint(2, 4))
+            self.part.emitir(v.pecho(), 60, vel=d * 3 + (0, 1, 0), disp=2.0, tam=(0.03, 0.08), color=SANGRE_COL,
+                             vida=(0.5, 1.5), grav=9.8, modo=SANGRE, suelo=v.y + 0.012)
+            self.audio.reproducir("gore", v.pecho(), vol=0.9, alcance=16)
         if origen is not None:
             self._gore_explosion(v, origen[0], origen[1])
         if zona != "cabeza" or random.random() < 0.3:
@@ -794,7 +956,10 @@ class Partida:
             cx, cz = v.x + fx * v.caida_dir * 0.9, v.z + fz * v.caida_dir * 0.9
             y = (v.y if v.estatico else self.fis.altura(cx, cz)) + 0.013 + random.uniform(0, 0.004)
             self.calc.agregar((cx, y, cz), (0.2, 0.006, 0.2), SANGRE_OSC,
-                              objetivo=(random.uniform(1.1, 1.7), 0.006, random.uniform(1.1, 1.7)), tasa=0.35)
+                              objetivo=(random.uniform(1.8, 2.8), 0.006, random.uniform(1.8, 2.8)), tasa=0.3)
+            # charco mas oscuro y espeso al centro
+            self.calc.agregar((cx, y + 0.001, cz), (0.1, 0.006, 0.1), (0.16, 0.005, 0.005),
+                              objetivo=(random.uniform(0.9, 1.3), 0.006, random.uniform(0.9, 1.3)), tasa=0.12)
         if v.desintegrado:
             detalle = "despedazado"
         elif zona == "desangrado":
@@ -802,7 +967,7 @@ class Partida:
         elif "cabeza" in v.perdidos:
             detalle = "decapitado"
         else:
-            detalle = {"cabeza": "cabeza", "explosion": "explosión"}.get(zona, "")
+            detalle = {"cabeza": "cabeza", "explosion": "explosión", "atropellado": "atropellado"}.get(zona, "")
         self.avisar(atacante, v, detalle)
         if v.equipo == NARCOS:
             self.stats["abatidos"] += 1
@@ -834,6 +999,12 @@ class Partida:
             self.ads = 0.0
 
     def _transferir(self):
+        if self.conq.activo:
+            self.estado = "despliegue"
+            self.t_despliegue = 0.0
+            self.despliegue_sel = 0
+            self.prompt = ""
+            return
         vivos = [m for m in self.militares if m.activo]
         if not vivos:
             self.estado = "derrota"
@@ -869,12 +1040,18 @@ class Partida:
                 if dist < radio * 0.55:
                     self._gore_explosion(s, p, radio)
                 continue
+            if s.oculto:
+                if dist < radio:
+                    self.herir(s, dano * (1 - dist / radio) ** 1.5 * 0.2, atacante, "explosion", pecho,
+                               normalizar(pecho - p))
+                continue
             if dist < radio and self.fis.visible(p + (0, 0.3, 0), pecho):
                 k = 1 - dist / radio
                 self.herir(s, dano * k ** 1.5, atacante, "explosion", pecho, normalizar(pecho - p),
                            origen=(p, radio))
                 s.supresion = 1.0
         self.trozos.empujar(p, radio * 1.3, fuerza)
+        self._explosion_vehiculos(p, radio, dano, atacante)
         for b in self.barriles:
             if b.activo and b.t_mecha is None:
                 dist = float(np.linalg.norm(b.centro - p))
@@ -950,13 +1127,45 @@ class Partida:
                                           tuple(b.C[0, :3]))])
                     self.trozos.agregar(g, T(*c), (0, 0, 0), vel, giro=12, sangra=0, radio=0.04)
 
+    def explosion_plasma(self, p, pr):
+        """Arma maravillosa del modo zombies: estallido verde que solo dana al bando contrario."""
+        p = np.asarray(p, dtype="f8")
+        radio = 4.5 if not getattr(pr, "mejorada", False) else 6.5
+        for s in list(self.soldados):
+            if not s.vivo or s.equipo == pr.lanzador.equipo:
+                continue
+            dist = float(np.linalg.norm(s.pecho() - p))
+            if dist < radio:
+                self.herir(s, 2200 * (1 - dist / radio * 0.5), pr.lanzador, "explosion", s.pecho(),
+                           normalizar(s.pecho() - p + (0, 0.5, 0)), origen=(p, radio))
+        self.part.emitir(p, 40, vel=(0, 2, 0), disp=6, tam=(0.1, 0.3), color=(0.3, 1.0, 0.4), vida=(0.2, 0.6),
+                         emis=1.0, arrastre=3)
+        self.luces_temp.append([p + (0, 0.5, 0), 12.0, (0.6, 2.4, 0.8), 0.3, 0.3])
+        self.audio.reproducir("explosion", p, vol=0.6, alcance=50)
+
     def _explotar(self, g):
         self.explosion(g.p, 9.0, 230, g.lanzador, 1.0)
 
     def _proyectiles(self, dt):
         for pr in list(self.proyectiles):
             antes = pr.p.copy()
-            res = pr.actualizar(dt, self.fis, self.soldados)
+            paso = float(np.linalg.norm(pr.v)) * dt
+            dv = normalizar(pr.v)
+            golpe_v = None
+            for v in self.vehiculos:
+                if pr.lanzador is not None and v is pr.lanzador.vehiculo:
+                    continue
+                tv = v.rayo(antes, dv, paso + 0.3)
+                if tv is not None and (golpe_v is None or tv < golpe_v[0]):
+                    golpe_v = (tv, v)
+            if golpe_v is not None:
+                pr.p = antes + dv * golpe_v[0]
+                pr.recorrido += golpe_v[0]
+                res = (pr.p.copy(), None)
+                if pr.armada:
+                    self.danar_vehiculo(golpe_v[1], 260 if pr.tipo == "cohete" else 150, pr.lanzador)
+            else:
+                res = pr.actualizar(dt, self.fis, [x for x in self.soldados if not x.oculto])
             if pr.tipo == "cohete":
                 self.part.emitir(antes, 3, vel=-pr.v * 0.05, disp=0.25, tam=(0.18, 0.35), color=(0.72, 0.7, 0.66),
                                  alfa=0.45, vida=(1.2, 2.4), modo=TRANSPARENTE, crece=0.8, radio=0.05)
@@ -979,9 +1188,11 @@ class Partida:
                                  vida=(0.3, 0.6), grav=9.8, suelo=punto[1] - 2)
                 self.audio.reproducir("impacto", punto, vol=0.9, alcance=15)
                 continue
-            if victima is not None and victima.vivo:
+            if victima is not None and victima.vivo and pr.tipo != "plasma":
                 self.herir(victima, 120, pr.lanzador, "explosion", victima.pecho(), d, origen=(punto, 1.0))
-            if pr.tipo == "cohete":
+            if pr.tipo == "plasma":
+                self.explosion_plasma(punto, pr)
+            elif pr.tipo == "cohete":
                 self.explosion(punto, 7.5, 270, pr.lanzador, 1.4)
             else:
                 self.explosion(punto, 6.0, 190, pr.lanzador, 1.0)
@@ -1169,6 +1380,10 @@ class Partida:
         if j.derribado:
             self._controlar_derribado(e, dt)
             return
+        if j.vehiculo is not None:
+            if self._controlar_vehiculo(e, dt) and j.vehiculo is not None:
+                self._gatillo(e, j, False)
+            return
         fovf = self.fov / FOV_BASE
         j.yaw -= e.dx * SENSIBILIDAD * fovf
         j.pitch = max(-1.45, min(1.45, j.pitch - e.dy * SENSIBILIDAD * fovf))
@@ -1212,6 +1427,13 @@ class Partida:
                 if arresto is not None:
                     self.arrestar(j, arresto)
                     arresto = None
+                elif self.objetivo_medico(j) is None:
+                    v = self.vehiculo_cercano(j)
+                    if v is not None:
+                        self._tercera_previa = self.tercera
+                        self.subir(j, v, v.libre("cap"))
+                        self._yaw_veh_prev = v.yaw
+                        return
             elif k == pygame.K_b:
                 if j.vendas > 0 and (j.sangrado > 0 or j.vida < 100):
                     self.iniciar_accion(j, "vendar", 1.6)
@@ -1219,9 +1441,6 @@ class Partida:
                     self.anunciar("SIN VENDAS", 1.2)
             elif k == pygame.K_x:
                 self._llamar_mortero(j)
-            elif k == pygame.K_l:
-                self.linterna = not self.linterna
-                self.audio.reproducir("vacio", None, 0.5)
             elif k == pygame.K_v:
                 self.tercera = not self.tercera
             elif k == pygame.K_q:
@@ -1248,7 +1467,11 @@ class Partida:
         elif j.sangrado > 0.3 and j.vendas > 0:
             self.prompt = "[B] Vendarte: estás sangrando"
         else:
-            self.prompt = ""
+            v = self.vehiculo_cercano(j)
+            self.prompt = f"[E] Subir a {v.nombre}" if v is not None else ""
+        self._gatillo(e, j, correr)
+
+    def _gatillo(self, e, j, correr):
 
         arma = j.arma
         if j.t_cambio <= 0 and not correr and j.accion is None:
@@ -1304,13 +1527,15 @@ class Partida:
         if self.preview:
             self._efectos(dt)
             return
-        if self.estado in ("jugando", "caido"):
+        if self.estado in ("jugando", "caido", "despliegue"):
             self.t_partida += dt
         self.presupuesto_rutas = 2
         self.ruidos = [r for r in self.ruidos if self.tiempo - r[4] < 0.35]
         j = self.jugador
         if self.estado == "jugando" and j.vivo and entrada is not None:
             self.controlar(entrada, dt)
+        elif self.estado == "despliegue" and entrada is not None:
+            self._controlar_despliegue(entrada, dt)
         else:
             self.prompt = ""
         if self.estado == "caido":
@@ -1318,10 +1543,11 @@ class Partida:
             self.estatica = max(self.estatica, float(np.clip((self.t_estado - 1.0) / 1.2, 0, 1)))
             if self.t_estado > 2.3:
                 self._transferir()
-        for s in self.soldados:
+        for s in list(self.soldados):
             s.actualizar(dt)
             if s.vivo and not s.es_jugador and not s.derribado:
                 ia.actualizar(s, self, dt)
+        self._actualizar_guerra(dt)
         self._acciones(dt)
         self._heridas(dt)
         self._separar()
@@ -1350,6 +1576,7 @@ class Partida:
         if self.estado != "caido":
             self.estatica = max(0.0, self.estatica - dt * 1.4)
         self.vm_kick = max(0.0, self.vm_kick - dt * 10)
+        self.vm_golpe = max(0.0, self.vm_golpe - dt * 3.2)
         self.sway *= math.exp(-dt * 8)
         arma = self.jugador.arma.tipo
         objetivo_fov = FOV_BASE + (5 if self.jugador.corriendo else 0)
@@ -1359,7 +1586,19 @@ class Partida:
         ojo, frente, arriba = self.camara()
         self.cam_dir = frente
         self.audio.oyente(ojo, normalizar(np.cross(frente, arriba)))
-        if self.estado == "jugando" and not any(n.activo for n in self.narcos):
+        if self.conq.activo and self.estado in ("jugando", "caido", "despliegue"):
+            if self.conq.tickets[NARCOS] <= 0:
+                self.estado = "victoria"
+                self.t_estado = 0.0
+                self.audio.reproducir("radio", None, 0.8)
+                self.anunciar("VICTORIA · LOS NARCOS SE QUEDARON SIN REFUERZOS", 6.0)
+            elif self.conq.tickets[MILITARES] <= 0:
+                self.estado = "derrota"
+                self.t_estado = 0.0
+                self.anunciar("DERROTA · SIN REFUERZOS", 6.0)
+        elif self.sin_fin:
+            self._fin_zombies(dt)
+        elif self.estado == "jugando" and not any(n.activo for n in self.narcos):
             self.estado = "victoria"
             self.t_estado = 0.0
             self.audio.reproducir("radio", None, 0.8)
@@ -1374,7 +1613,8 @@ class Partida:
                 self.terminada = True
 
     def _separar(self):
-        vivos = sorted((s for s in self.soldados if s.vivo and not s.estatico and not s.derribado),
+        vivos = sorted((s for s in self.soldados if s.vivo and not s.estatico and not s.derribado
+                        and s.vehiculo is None),
                        key=lambda s: s.x)
         n = len(vivos)
         for i in range(n):
@@ -1468,8 +1708,11 @@ class Partida:
 
     # =============================================================== camara y escena
     def camara(self):
-        s = self.camara_muerto if (self.estado == "caido" and self.camara_muerto is not None) else self.jugador
+        s = (self.camara_muerto if (self.estado in ("caido", "despliegue") and self.camara_muerto is not None)
+             else self.jugador)
         arriba = np.array((0.0, 1.0, 0.0))
+        if s.vivo and s.vehiculo is not None and (s.asiento != s.vehiculo.idx_artillero or self.tercera):
+            return self.camara_vehiculo(s)
         if s.vivo and s.derribado:
             ojo = s.ojo() + np.array((0.0, 0.12, 0.0))
             d = direccion(s.yaw, s.pitch)
@@ -1523,7 +1766,9 @@ class Partida:
              @ T(-mira[0] * ads, (-(base_y + mira[1]) - 0.018) * ads, 0.05 * ads)
              @ T(0, 0, -0.07 * self.vm_kick)
              @ Rx(-0.09 * self.vm_kick * (1 - 0.5 * ads) + 0.7 * rec + 0.5 * corre)
-             @ Rz(0.3 * rec + 0.35 * corre) @ Ry(-0.4 * corre))
+             @ Rz(0.3 * rec + 0.35 * corre) @ Ry(-0.4 * corre)
+             @ Rz(-1.2 * math.sin(math.pi * self.vm_golpe)) @ Rx(0.9 * math.sin(math.pi * self.vm_golpe))
+             @ Ry(0.5 * math.sin(math.pi * self.vm_golpe)))
         self.boca_vm = (G @ np.array((*boca, 1.0), dtype="f4"))[:3].astype("f8")
         return G @ Mb, Cb
 
@@ -1562,10 +1807,12 @@ class Partida:
         view = mirar(ojo, frente, arriba)
         Ms, Cs = [], []
         fp = not orbita and not self.tercera
-        duenio = self.camara_muerto if self.estado == "caido" else self.jugador
+        duenio = self.camara_muerto if self.estado in ("caido", "despliegue") else self.jugador
         lejos2 = 170.0 ** 2
         for s in self.soldados:
-            if fp and s is duenio:
+            if fp and s is duenio and not (s.vehiculo is not None and s.asiento != s.vehiculo.idx_artillero):
+                continue
+            if s.oculto:
                 continue
             dx, dy, dz = s.x - ojo[0], s.y - ojo[1], s.z - ojo[2]
             d2 = dx * dx + dz * dz
@@ -1578,6 +1825,13 @@ class Partida:
                 continue
             Ms.append(M)
             Cs.append(C)
+        for v in self.vehiculos:
+            dx, dz = v.x - ojo[0], v.z - ojo[2]
+            if dx * dx + dz * dz > lejos2 * 1.5:
+                continue
+            M, C = v.matrices()
+            Ms.append(M)
+            Cs.append(C)
         for b in self.barriles:
             if b.activo:
                 Ms.append(b.M)
@@ -1586,6 +1840,9 @@ class Partida:
         if tm is not None:
             Ms.append(tm)
             Cs.append(tcol)
+        pm, pc = secretos.mallas(self)
+        Ms += pm
+        Cs += pc
         for g in list(self.granadas) + list(self.proyectiles):
             m, c = g.matriz()
             Ms.append(np.asarray(m, "f4")[None])
@@ -1600,8 +1857,9 @@ class Partida:
             cajas = np.concatenate([a_columnas(M), np.concatenate(Cs).astype("f4")], axis=1)
         opacas = [d for d in (self.calc.datos(), self.part.datos(False)) if d is not None]
         vm = vp_vm = None
-        visor = self.jugador.arma.tipo.clave == "tirador" and self.ads > 0.85
-        if fp and self.estado == "jugando" and self.jugador.vivo and not self.jugador.derribado and not visor:
+        visor = self.jugador.arma.tipo.clave in ("tirador", "antimaterial") and self.ads > 0.85
+        if (fp and self.estado == "jugando" and self.jugador.vivo and not self.jugador.derribado and not visor
+                and self.jugador.vehiculo is None):
             Mv, Cv = self.viewmodel(view)
             vm = np.concatenate([a_columnas(Mv.astype("f4")), Cv], axis=1)
             vp_vm = perspectiva(FOV_VM + (self.fov - FOV_BASE) * 0.3, ancho / alto, 0.02, 10.0) @ view

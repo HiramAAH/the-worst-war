@@ -64,6 +64,13 @@ class EstadoIA:
         self.t_volver = 0.0
         self.t_aviso = 0.0
         self.t_mortero = random.uniform(5, 15)
+        self.puesto = None            # posicion dentro del punto de control
+        self.t_puesto = 0.0
+        self.cobertura = None
+        self.t_cobertura = random.uniform(0, 2)
+        self.flanco = None
+        self.t_vehiculo = random.uniform(1, 3)
+        self.t_bajar = 0.0
 
 
 def _ang(a):
@@ -81,6 +88,13 @@ def orientar(b, yaw_obj, pitch_obj, dt, vel=4.0):
 
 
 def actualizar(b, pt, dt):
+    if b.clase == "zombie":
+        pt.ia_zombie(b, dt)
+        return
+    control = getattr(b, "control", None)
+    if control is not None:
+        control(b, dt)
+        return
     ia = b.ia
     if b.rendido or b.arrestado:
         _rendido(b, pt, dt)
@@ -99,6 +113,10 @@ def actualizar(b, pt, dt):
         _percibir(b, pt)
         _oir(b, pt)
         ia.aura = pt.comandante_cerca(b)
+
+    if b.vehiculo is not None:
+        _en_vehiculo(b, pt, dt)
+        return
 
     # accion en curso (reanimar, curar, vendarse): quieto hasta terminar
     if b.accion is not None:
@@ -318,7 +336,7 @@ def _combatir(b, pt, dt, obj):
                 b.cambiar_arma(otra)
     if ia.t_reaccion <= 0 and desv < 0.15 and arma.listo() and ia.t_rafaga <= 0 and b.t_cambio <= 0:
         if not pt.amigo_en_linea(b, ojo, d / dist, dist):
-            pericia = 0.02 if b.equipo == MILITARES else 0.034
+            pericia = 0.02 if b.equipo == MILITARES else (0.026 if pt.conq.activo else 0.034)
             mov = math.hypot(b.vx, b.vz)
             err = (pericia * (1 + dist / 35) * (1 + 3 * b.en_gas) * (1 + 0.8 * b.supresion)
                    * (0.75 if b.agachado else 1.0) * (1.3 if mov > 1 else 1.0)
@@ -341,6 +359,8 @@ def _combatir(b, pt, dt, obj):
     if b.estatico or ia.rol == "guardian":
         b.agachado = dist > 5 and ia.agacharse
         b.mover(pt.fis, 0, 0, dt, 0)
+        return
+    if _cobertura(b, pt, dt, obj, dist):
         return
     ia.t_lateral -= dt
     if ia.t_lateral <= 0:
@@ -369,6 +389,21 @@ def _buscar(b, pt, dt):
         b.mover(pt.fis, 0, 0, dt, 0)
         return
     d = math.hypot(ux - b.x, uz - b.z)
+    if ia.rol == "asalto" and d > 55:
+        ia.ult_pos = None
+        return _objetivo(b, pt, dt)
+    # flanqueo: algunos miembros de la escuadra rodean por los costados
+    if b.escuadra is not None and d > 12:
+        k = b.escuadra.miembros.index(b) % 3 if b in b.escuadra.miembros else 0
+        if k:
+            if ia.flanco is None or ia.flanco[0] != (round(ux), round(uz)):
+                lado = 1 if k == 1 else -1
+                nx, nz = (ux - b.x) / d, (uz - b.z) / d
+                fx, fz = ux - nz * lado * min(14, d * 0.5) - nx * 4, uz + nx * lado * min(14, d * 0.5) - nz * 4
+                ok = pt.nav.es_libre(*pt.nav.a_celda(fx, fz))
+                ia.flanco = ((round(ux), round(uz)), (fx, fz) if ok else None)
+            if ia.flanco[1] is not None and math.hypot(ia.flanco[1][0] - b.x, ia.flanco[1][1] - b.z) > 2.5:
+                ux, uz = ia.flanco[1]
     _pedir_mortero(b, pt)
     if b.arma.tipo.herramienta or b.arma.tipo.proyectil:
         i = b.arma_con_municion()
@@ -456,13 +491,20 @@ def _ocioso(b, pt, dt):
                 b.agachado = j.agachado
                 b.mover(pt.fis, 0, 0, dt, 0)
             return
-        t = pt.narco_mas_cercano(b)
-        if t is not None:
-            b.agachado = False
-            _ir_a(b, pt, (t.x, t.z), dt, 2.8, umbral=4.0)
-        else:
-            b.mover(pt.fis, 0, 0, dt, 0)
+        _objetivo(b, pt, dt)
         return
+    if ia.rol == "asalto":
+        _objetivo(b, pt, dt)
+        return
+    if ia.rol == "cazador":
+        # va por el militar activo mas cercano (oleadas y emboscadas de la campana)
+        vivos = [m for m in pt.militares if m.activo and not getattr(m, "control", None)]
+        if vivos:
+            m = min(vivos, key=lambda m: (m.x - b.x) ** 2 + (m.z - b.z) ** 2)
+            ia.ult_pos = (m.x, m.z)
+            ia.t_sin_ver = min(ia.t_sin_ver, 10.0)
+            _ir_a(b, pt, (m.x, m.z), dt, 3.6 if ia.alerta > 0 else 3.0, umbral=6.0)
+            return
 
     # narcos sin objetivo
     if ia.rol == "rondador" and not b.estatico:
@@ -547,3 +589,206 @@ def _atasco(b, dt):
         ia.huir_de = (b.x + random.uniform(-1, 1), b.z + random.uniform(-1, 1))
     ia.t_atasco = 0.0
     ia.pos_ant = (b.x, b.z)
+
+
+# ------------------------------------------------------------------ escuadras y objetivos
+def _seguir_campo(b, pt, punto, dt, vel):
+    """Avanza hacia un punto de control lejano siguiendo su campo de flujo."""
+    ia = b.ia
+    ia.t_wp = getattr(ia, "t_wp", 0.0) - dt
+    wp = getattr(ia, "wp", None)
+    if wp is None or ia.t_wp <= 0 or wp[2] is not punto or (wp[0] - b.x) ** 2 + (wp[1] - b.z) ** 2 < 1.0:
+        ia.t_wp = random.uniform(0.35, 0.6)
+        res = pt.conq.siguiente(punto, b.x, b.z, pasos=10)
+        if res is None:
+            ia.wp = None
+            return _ir_a(b, pt, (punto.x, punto.z), dt, vel, umbral=2.0)
+        (wx, wz), _ = res
+        if not pt.nav.linea_libre(b.x, b.z, wx, wz):
+            res = pt.conq.siguiente(punto, b.x, b.z, pasos=3)
+            if res is not None:
+                wx, wz = res[0]
+        ia.wp = wp = (wx, wz, punto)
+    wx, wz = wp[0], wp[1]
+    mx, mz = wx - b.x, wz - b.z
+    n = math.hypot(mx, mz) or 1.0
+    orientar(b, math.atan2(mx, mz), 0.0, dt, 5.0)
+    pt.paso(b, b.mover(pt.fis, mx / n, mz / n, dt, vel))
+    return False
+
+
+def _objetivo(b, pt, dt):
+    """Ir al punto de control de la escuadra y defenderlo."""
+    ia = b.ia
+    conq = pt.conq
+    if not conq.puntos:
+        b.mover(pt.fis, 0, 0, dt, 0)
+        return
+    e = b.escuadra
+    p = conq.puntos[e.objetivo] if (e is not None and e.objetivo is not None) else None
+    if p is None:
+        p = conq.punto_cercano(b.x, b.z, lambda q: q.dueno != b.equipo and not q.base) or \
+            conq.punto_cercano(b.x, b.z)
+    if p is None:
+        b.mover(pt.fis, 0, 0, dt, 0)
+        return
+    d = math.hypot(p.x - b.x, p.z - b.z)
+    # subirse a un vehiculo libre si el objetivo esta lejos
+    ia.t_vehiculo -= dt
+    if ia.t_vehiculo <= 0:
+        ia.t_vehiculo = random.uniform(2, 4)
+        if d > 90:
+            v = pt.vehiculo_libre_cerca(b, 14)
+            if v is not None:
+                k = v.libre("c")
+                if k is not None and pt.subir(b, v, k):
+                    return
+    if d > p.radio * 0.85:
+        b.agachado = False
+        ia.puesto = None
+        if d > 30:
+            _seguir_campo(b, pt, p, dt, 4.3 if d > 60 else 3.6)
+        else:
+            _ir_a(b, pt, (p.x, p.z), dt, 3.4, umbral=2.0)
+        return
+    # dentro del punto: ocupar un puesto y vigilar hacia el enemigo
+    ia.t_puesto -= dt
+    if ia.puesto is None or ia.t_puesto <= 0:
+        ia.t_puesto = random.uniform(8, 16)
+        ia.puesto = pt.posicion_en(p, p.radio * 0.7)
+    if not _ir_a(b, pt, ia.puesto, dt, 2.6, umbral=0.8):
+        return
+    otro = conq.base(NARCOS if b.equipo == MILITARES else MILITARES)
+    ia.t_mirar -= dt
+    if ia.t_mirar <= 0:
+        ia.t_mirar = random.uniform(2, 5)
+        ia.yaw_obj = math.atan2(otro.x - b.x, otro.z - b.z) + random.uniform(-1.3, 1.3)
+    orientar(b, ia.yaw_obj, 0.0, dt, 1.8)
+    b.agachado = ia.agacharse
+    b.mover(pt.fis, 0, 0, dt, 0)
+
+
+def _cobertura(b, pt, dt, obj, dist):
+    """Bajo supresion fuerte busca un lugar donde el enemigo no le vea agachado."""
+    ia = b.ia
+    ia.t_cobertura -= dt
+    if ia.cobertura is not None:
+        cx, cz = ia.cobertura
+        if ia.t_cobertura <= 0:
+            ia.cobertura = None
+            ia.t_cobertura = random.uniform(2, 4)
+            return False
+        if math.hypot(cx - b.x, cz - b.z) > 0.7:
+            b.agachado = False
+            _ir_a(b, pt, (cx, cz), dt, 4.6, umbral=0.6)
+            return True
+        b.agachado = True
+        b.mover(pt.fis, 0, 0, dt, 0)
+        return True
+    if b.supresion < 0.65 or ia.t_cobertura > 0 or dist < 6:
+        return False
+    ia.t_cobertura = random.uniform(3, 5)
+    ojo_e = obj.ojo()
+    mejor, md = None, 1e9
+    for k in range(10):
+        a = random.uniform(0, 2 * math.pi)
+        r = random.uniform(2.0, 7.0)
+        x, z = b.x + math.cos(a) * r, b.z + math.sin(a) * r
+        if not pt.nav.es_libre(*pt.nav.a_celda(x, z)):
+            continue
+        y = pt.fis.altura(x, z)
+        if pt.fis.visible(ojo_e, (x, y + 1.0, z)):
+            continue
+        # que no se aleje del objetivo demasiado
+        dd = r + 0.3 * abs(math.hypot(obj.x - x, obj.z - z) - dist)
+        if dd < md:
+            mejor, md = (x, z), dd
+    if mejor is None:
+        return False
+    ia.cobertura = mejor
+    ia.t_cobertura = random.uniform(4, 7)
+    if b.equipo == MILITARES and random.random() < 0.3:
+        pt.decir(b, random.choice(["¡Me cubro!", "¡A cubierto!", "¡Supresión, me muevo!"]))
+    return True
+
+
+# ------------------------------------------------------------------ vehiculos
+def _en_vehiculo(b, pt, dt):
+    ia = b.ia
+    v = b.vehiculo
+    obj = ia.objetivo
+    if obj is not None and not obj.activo:
+        ia.objetivo = obj = None
+    en_combate = obj is not None and ia.t_sin_ver < 0.8
+    if b.asiento == v.idx_artillero:
+        if en_combate:
+            _combatir(b, pt, dt, obj)
+        else:
+            ia.t_mirar -= dt
+            if ia.t_mirar <= 0:
+                ia.t_mirar = random.uniform(1.5, 3.5)
+                ia.yaw_obj = v.yaw + random.uniform(-1.8, 1.8)
+            orientar(b, ia.yaw_obj, 0.05, dt, 1.5)
+        if v.conductor is None and v.destruido:
+            pt.bajar(b)
+        return
+    if b.asiento == v.idx_conductor:
+        _conducir(b, pt, dt, v, en_combate)
+        return
+    # pasajero: baja cuando el vehiculo para cerca del objetivo o hay combate cercano
+    if abs(v.vel) < 1.5:
+        ia.t_bajar += dt
+        cerca = en_combate and (obj.x - b.x) ** 2 + (obj.z - b.z) ** 2 < 30 ** 2
+        if (v.conductor is None or cerca or ia.t_bajar > 4.0) and ia.t_bajar > 0.6:
+            pt.bajar(b)
+            ia.t_bajar = 0.0
+    else:
+        ia.t_bajar = 0.0
+
+
+def _conducir(b, pt, dt, v, en_combate):
+    ia = b.ia
+    conq = pt.conq
+    e = b.escuadra
+    p = conq.puntos[e.objetivo] if (e is not None and e.objetivo is not None) else None
+    if p is None:
+        p = conq.punto_cercano(v.x, v.z, lambda q: q.dueno != b.equipo and not q.base)
+    if p is None:
+        v.acel, v.giro, v.freno = 0.0, 0.0, True
+        return
+    d = math.hypot(p.x - v.x, p.z - v.z)
+    obj = ia.objetivo
+    enemigo_cerca = en_combate and (obj.x - v.x) ** 2 + (obj.z - v.z) ** 2 < 22 ** 2
+    if d < p.radio * 1.2 or (enemigo_cerca and v.artillero is None):
+        v.acel, v.giro, v.freno = 0.0, 0.0, True
+        if abs(v.vel) < 1.0:
+            ia.t_bajar += dt
+            # el conductor baja si no hay artillero que cubra, o tras un rato
+            if ia.t_bajar > (1.0 if v.artillero is None else 6.0) and (v.artillero is None or random.random() < dt * 0.3):
+                pt.bajar(b)
+                ia.t_bajar = 0.0
+        return
+    ia.t_bajar = 0.0
+    if v.t_reversa > 0:
+        v.t_reversa -= dt
+        v.acel = -0.8
+        v.freno = False
+        v.giro = -ia.lateral if ia.lateral else 1.0
+        return
+    res = conq.siguiente(p, v.x, v.z, vehiculo=True, pasos=12)
+    tx, tz = res[0] if res is not None else (p.x, p.z)
+    dif = _ang(math.atan2(tx - v.x, tz - v.z) - v.yaw)
+    v.giro = max(-1.0, min(1.0, dif * 2.2))
+    v.acel = 1.0 if abs(dif) < 0.5 else (0.55 if abs(dif) < 1.3 else 0.3)
+    if en_combate and v.artillero is not None:
+        v.acel = min(v.acel, 0.45)
+    v.freno = abs(dif) > 1.2 and v.vel > 8
+    # atascado: reversa girando
+    if v.acel > 0 and abs(v.vel) < 0.8:
+        v.t_atasco += dt
+        if v.t_atasco > 1.6:
+            v.t_atasco = 0.0
+            v.t_reversa = random.uniform(1.2, 2.0)
+            ia.lateral = 1 if dif > 0 else -1
+    else:
+        v.t_atasco = 0.0

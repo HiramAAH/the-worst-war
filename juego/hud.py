@@ -22,15 +22,49 @@ CONTROLES = [
     ("G", "granada de fragmentación"), ("T", "granada de gas"), ("F", "gritar / pedir médico"),
     ("E", "arrestar · mantén: reanimar"), ("B", "vendarte (hemorragia)"), ("X", "mortero (comandante)"),
     ("Q", "orden: avanzar / seguirme"), ("L", "linterna"), ("V", "1ª / 3ª persona"),
-    ("Tab", "marcador"), ("Esc", "pausa"),
+    ("E (cerca)", "subir / bajar de vehículo"), ("F (en vehículo)", "cambiar asiento"),
+    ("Tab", "marcador y mapa"), ("Esc", "pausa"),
 ]
 
-FILAS_MENU = ["Escenario", "Militares", "Narcos", "Dificultad", "Tu rol"]
+FILAS_MENU = ["Escenario", "Modo", "Militares", "Narcos", "Tickets", "Vehículos militares", "Vehículos narcos",
+              "Arsenal", "Tu arma", "Dificultad", "Tu rol"]
+MODOS = [("conquista", "Conquista"), ("escaramuza", "Escaramuza"), ("zombies", "Zombis"), ("campana", "Campaña"),
+         ("apocalipsis", "Apocalipsis")]
+
+# contorno simplificado de Mexico (longitud, latitud) para el mapa de la campana
+MEXICO = [(-117.1, 32.5), (-114.7, 32.7), (-111.0, 31.3), (-108.2, 31.3), (-108.2, 31.8), (-106.5, 31.8),
+          (-104.9, 30.6), (-104.4, 29.6), (-103.2, 29.0), (-102.4, 29.8), (-101.4, 29.8), (-100.5, 28.3),
+          (-99.5, 27.5), (-99.1, 26.4), (-97.5, 25.9), (-97.2, 25.0), (-97.7, 22.3), (-97.2, 20.6), (-96.1, 19.2),
+          (-94.4, 18.1), (-92.6, 18.6), (-91.4, 18.9), (-90.4, 19.9), (-90.3, 21.0), (-89.6, 21.3), (-87.5, 21.5),
+          (-86.8, 21.2), (-87.4, 20.2), (-87.6, 19.0), (-88.3, 18.5), (-89.1, 17.8), (-91.0, 17.8), (-91.0, 17.25),
+          (-91.4, 17.25), (-90.4, 16.1), (-91.7, 16.07), (-92.2, 15.0), (-92.2, 14.5), (-93.8, 16.0), (-94.8, 16.2),
+          (-96.5, 15.7), (-98.5, 16.3), (-99.9, 16.8), (-101.6, 17.6), (-103.5, 18.3), (-104.3, 19.1), (-105.5, 20.5),
+          (-105.3, 21.5), (-105.7, 22.5), (-106.4, 23.2), (-107.4, 24.6), (-108.9, 25.6), (-109.4, 26.7), (-110.9, 27.9),
+          (-112.2, 29.4), (-112.8, 30.6), (-114.6, 31.7), (-114.5, 30.0), (-113.2, 28.8), (-112.3, 27.2),
+          (-111.3, 25.8), (-110.3, 24.2), (-109.4, 23.0), (-110.0, 22.9), (-110.9, 24.5), (-112.1, 24.8),
+          (-112.3, 26.0), (-114.2, 27.7), (-114.1, 28.6), (-115.7, 29.9), (-116.6, 31.6)]
+COLOR_ACTO = [(230, 200, 120), (120, 200, 110), (240, 150, 70), (220, 90, 80), (150, 160, 240)]
+
+
+def envolver(txt, f, ancho):
+    lineas = []
+    for parrafo in txt.split("\n"):
+        actual = ""
+        for palabra in parrafo.split(" "):
+            prueba = (actual + " " + palabra).strip()
+            if f.size(prueba)[0] > ancho and actual:
+                lineas.append(actual)
+                actual = palabra
+            else:
+                actual = prueba
+        lineas.append(actual)
+    return lineas
+TICKETS = [0, 100, 150, 200, 300, 400, 600, 800, 1000]
 DIFICULTADES = ["Fácil", "Normal", "Difícil"]
 ROLES_MENU = ["fusilero", "medico", "granadero", "comandante"]
 NOMBRES_ROL = {"fusilero": "Fusilero", "medico": "Médico", "granadero": "Granadero", "comandante": "Comandante"}
 DESC_ROL = {
-    "fusilero": "Rifle, tirador, escopeta, subfusil y pistola. 2 frag, 1 gas.",
+    "fusilero": "Arma principal según el arsenal + 3 de apoyo y pistola. 2 frag, 1 gas.",
     "medico": "Reanima derribados y cura heridos (mantén E). Botiquín: clic para curarte.",
     "granadero": "Lanzagranadas 40 mm (arma 2), 4 granadas de fragmentación.",
     "comandante": "Radio: clic o X pide 5 morteros donde apuntas. Mejora la puntería cercana.",
@@ -81,7 +115,9 @@ class Hud:
             self._marcadores(pt, j)
         # overlay de la camara
         total = n.hora[0] * 3600 + n.hora[1] * 60 + n.hora[2] + int(pt.t_partida)
-        sello = f"2026-12-04  {total // 3600 % 24:02d}:{total // 60 % 60:02d}:{total % 60:02d}"
+        if pt.modo == "apocalipsis":
+            total = int(pt.reloj)
+        sello = f"{getattr(pt, 'fecha_iso', '2026-12-04')}  {total // 3600 % 24:02d}:{total // 60 % 60:02d}:{total % 60:02d}"
         if int(pt.tiempo * 1.5) % 2 == 0:
             pygame.draw.circle(self.sup, (220, 30, 30), (W - 262, 31), 7)
         self.texto("REC", 20, (W - 250, 20), negrita=True)
@@ -90,19 +126,41 @@ class Hud:
         self.texto(sello, 18, (W - 20, 44), ancla="topright")
         self.texto(n.gps, 14, (W - 20, 68), GRIS, "topright")
 
-        self.texto(j.nombre.upper(), 20, (20, 18), negrita=True)
-        self.texto(f"{pt.nombre_rol(j).upper()} · FUERZA DE TAREA CONJUNTA", 14, (20, 43), GRIS)
+        if pt.modo == "apocalipsis":
+            self.texto("SOBREVIVIENTE", 20, (20, 18), negrita=True)
+            self.texto(n.nombre.upper(), 14, (20, 43), GRIS)
+        elif pt.modo == "campana":
+            from .campana import RANGOS
+            unidad = "MURCIÉLAGOS · FUERZAS ESPECIALES" if pt.tier >= 4 else "EJÉRCITO MEXICANO · INFANTERÍA"
+            self.texto(f"{RANGOS[pt.tier]} Mateo Santiago".upper(), 20, (20, 18), negrita=True)
+            self.texto(unidad, 14, (20, 43), GRIS)
+        else:
+            self.texto(j.nombre.upper(), 20, (20, 18), negrita=True)
+            self.texto(f"{pt.nombre_rol(j).upper()} · FUERZA DE TAREA CONJUNTA", 14, (20, 43), GRIS)
         mil = sum(m.activo for m in pt.militares)
         der = sum(m.vivo and m.derribado for m in pt.militares)
         nar = sum(x.activo for x in pt.narcos)
         rend = sum(x.vivo and (x.rendido or x.derribado) for x in pt.narcos)
         extra_m = f"  ·  derribados {der}" if der else ""
-        self.texto(f"MILITARES {mil}/{len(pt.militares)}{extra_m}", 16, (20, 68), COLOR_EQUIPO[MILITARES])
-        extra = f"  ·  fuera de combate {rend}" if rend else ""
-        self.texto(f"NARCOS {nar}/{len(pt.narcos)}{extra}", 16, (20, 88), COLOR_EQUIPO[NARCOS])
+        tm = pt.tam[MILITARES] if pt.conq.activo else len(pt.militares)
+        tn = pt.tam[NARCOS] if pt.conq.activo else len(pt.narcos)
+        if pt.modo == "zombies":
+            self._zombies(pt, j)
+        elif pt.modo == "apocalipsis":
+            self._apocalipsis(pt, j)
+        elif pt.modo == "campana":
+            self._campana(pt, j)
+        else:
+            self.texto(f"MILITARES {mil}/{tm}{extra_m}", 16, (20, 68), COLOR_EQUIPO[MILITARES])
+            extra = f"  ·  fuera de combate {rend}" if rend else ""
+            self.texto(f"NARCOS {nar}/{tn}{extra}", 16, (20, 88), COLOR_EQUIPO[NARCOS])
+        if pt.conq.activo:
+            self._barra_conquista(pt, j)
+        if pt.estado != "despliegue":
+            self.mapa(pt, (W - 190, 92, 170, 170), jugador=j)
 
         # registro de bajas
-        y = 92
+        y = 272
         for atac, vict, ca, cv, det, _t in pt.feed:
             f = fuente(15)
             partes = [(atac, ca), ("  »  " if atac else "", GRIS), (vict, cv), (f"  [{det}]" if det else "", GRIS)]
@@ -119,21 +177,466 @@ class Hud:
                 self._derribado(pt, j)
             else:
                 self._estado_jugador(pt, j)
+                if j.vehiculo is not None:
+                    self._vehiculo(pt, j)
 
         # subtitulos
         for i, (nombre, txt, eq, _t) in enumerate(pt.subs[-3:]):
-            col = COLOR_EQUIPO[eq]
+            col = eq if isinstance(eq, tuple) else COLOR_EQUIPO[eq]
             self.texto(f"{nombre}: {txt}", 18, (W / 2, H - 150 + i * 24), col, "center")
         if pt.prompt:
             self.texto(pt.prompt, 20, (W / 2, H / 2 + 70), AMARILLO, "center", True)
         if pt.t_mensaje > 0:
-            self.texto(pt.mensaje, 30, (W / 2, H * 0.24), BLANCO, "center", True)
+            self.texto(pt.mensaje, 30, (W / 2, H * (0.33 if pt.modo == "campana" else 0.24)), BLANCO, "center", True)
         if pt.estado == "caido":
             if pt.t_estado > 1.0:
                 self.texto("SEÑAL PERDIDA", 44, (W / 2, H / 2 - 20), ROJO, "center", True)
-                self.texto("buscando la siguiente cámara de la unidad...", 18, (W / 2, H / 2 + 25), GRIS, "center")
+                self.texto("esperando despliegue..." if pt.conq.activo else "buscando la siguiente cámara de la unidad...", 18, (W / 2, H / 2 + 25), GRIS, "center")
+        if pt.estado == "despliegue":
+            self._despliegue(pt)
         if tab:
             self.marcador(pt)
+
+    # ------------------------------------------------------------- apocalipsis
+    def _barra_ap(self, x, y, w, val, col, etq):
+        self.panel((x, y, w, 10), 150)
+        pygame.draw.rect(self.sup, col, (x + 1, y + 1, int((w - 2) * max(0.0, min(1.0, val / 100))), 8))
+        self.texto(etq, 12, (x + w + 6, y - 3), GRIS)
+
+    def _apocalipsis(self, pt, j):
+        from .apocalipsis import CALIBRE, NOMBRE_ITEM, reloj_texto
+        W, H = self.w, self.h
+        noche = pt.es_noche()
+        self.texto(f"DÍA {pt.dia}  ·  {reloj_texto(pt)}" + ("  ·  NOCHE" if noche else ""), 17, (20, 66),
+                   (150, 170, 230) if noche else AMARILLO, negrita=True)
+        aqui = None
+        for lg in pt.lugares:
+            if lg.get("tipo") != "casa" and math.hypot(lg["x"] - j.x, lg["z"] - j.z) < lg.get("radio", 10):
+                aqui = lg.get("nombre")
+                break
+        self.texto(aqui or "", 14, (20, 88), (200, 200, 190))
+        self.texto(f"Zombis abatidos: {pt.matados}", 14, (20, 106), GRIS)
+        if pt.calaveritas:
+            self.texto(f"Calaveritas: {pt.calaveritas}/5", 14, (20, 124), (240, 140, 220))
+        # necesidades
+        x, y = 20, H - 170
+        cols = [(pt.hambre, (220, 160, 60), "Hambre [H comer]"), (pt.sed, (90, 160, 240), "Sed [J beber]"),
+                (pt.energia, (180, 140, 220), "Energía"), (pt.resistencia, (120, 210, 120), "Resistencia")]
+        for i, (v, col, etq) in enumerate(cols):
+            c2 = col if v > 25 or int(pt.tiempo * 3) % 2 else ROJO
+            self._barra_ap(x, y + i * 16, 150, v, c2, etq)
+        estados = []
+        if pt.infeccion is not None and pt.infeccion.get("sintomas"):
+            estados.append(("FIEBRE", ROJO))
+        if j.sangrado > 0:
+            estados.append(("SANGRANDO [B]", ROJO))
+        if pt.energia < 15:
+            estados.append(("EXHAUSTO", (180, 140, 220)))
+        if pt.hambre < 15:
+            estados.append(("HAMBRIENTO", (220, 160, 60)))
+        if pt.sed < 15:
+            estados.append(("DESHIDRATADO", (90, 160, 240)))
+        for i, (t, col) in enumerate(estados):
+            self.texto(t, 14, (20 + i * 130, H - 192), col, negrita=True)
+        if pt.rescate_estado == "llamado":
+            hrs = pt.t_rescate * 60 / 3600
+            self.texto(f"RESCATE EN {int(hrs):02d}:{int((hrs % 1) * 60):02d} h", 16, (W / 2, 40), (150, 220, 150),
+                       "center", True)
+        elif pt.rescate_estado in ("llegando", "aterrizado"):
+            self.texto(f"¡SUBE AL HELICÓPTERO! {int(max(0, pt.t_rescate))} s", 20, (W / 2, 40), (150, 220, 150),
+                       "center", True)
+        for pos, etq in pt.marcas:
+            p = pt.proyectar(pos, W, H)
+            if p is None:
+                continue
+            xx, yy = int(min(max(p[0], 30), W - 30)), int(min(max(p[1], 40), H - 60))
+            pygame.draw.polygon(self.sup, (150, 220, 150), [(xx, yy - 8), (xx + 8, yy), (xx, yy + 8), (xx - 8, yy)], 2)
+            self.texto(f"{etq} {int(math.hypot(pos[0] - j.x, pos[2] - j.z))} m", 13, (xx, yy + 12), (150, 220, 150),
+                       "midtop")
+        # notas de saqueo
+        for i, (txt, t) in enumerate(pt.notas[-5:]):
+            a = min(1.0, t)
+            col = tuple(int(c * (0.4 + 0.6 * a)) for c in (235, 230, 210))
+            self.texto(txt, 15, (20, 150 + i * 20), col)
+        if pt.dormir is not None:
+            self.texto("Durmiendo...", 30, (W / 2, H / 2), (200, 200, 220), "center", True)
+        if pt.inventario_abierto:
+            self.panel((W / 2 - 300, 120, 600, 400), 200)
+            self.texto("MOCHILA", 22, (W / 2, 132), AMARILLO, "midtop", True)
+            yy = 172
+            for k, v in pt.inv.items():
+                self.texto(f"{NOMBRE_ITEM.get(k, k)}", 16, (W / 2 - 280, yy), BLANCO)
+                self.texto(str(v), 16, (W / 2 - 40, yy), AMARILLO, "topright")
+                yy += 22
+            self.texto("Vendas", 16, (W / 2 - 280, yy), BLANCO)
+            self.texto(str(j.vendas), 16, (W / 2 - 40, yy), AMARILLO, "topright")
+            yy = 172
+            self.texto("MUNICIÓN", 15, (W / 2 + 10, yy), GRIS, negrita=True)
+            yy += 22
+            for cal, n in sorted(pt.mun.items()):
+                self.texto(f"{cal}: {n}", 15, (W / 2 + 10, yy), BLANCO)
+                yy += 20
+            yy += 10
+            self.texto("ARMAS", 15, (W / 2 + 10, yy), GRIS, negrita=True)
+            yy += 22
+            for i, a in enumerate(j.armas):
+                extra = ""
+                if a.tipo.herramienta == "melee":
+                    extra = f"  {int(100 * a.cargador / max(1, a.tipo.cargador))}%" if a.tipo.cargador < 9000 else ""
+                elif CALIBRE.get(a.tipo.clave):
+                    extra = f"  ({CALIBRE[a.tipo.clave]})"
+                self.texto(f"{i + 1}. {a.tipo.nombre}{extra}", 15, (W / 2 + 10, yy), AMARILLO if a is j.arma else BLANCO)
+                yy += 20
+            self.texto("H comer · J beber · K medicina · B vendar · clic der. empujar · I cerrar", 14,
+                       (W / 2, 500), GRIS, "midtop")
+
+    def _menu_apocalipsis(self, cfg, fila, tiempo):
+        from .apocalipsis import DENSIDADES, DIFICULTADES_AP
+        W, H = self.w, self.h
+        self.panel((0, 0, 600, H), 160)
+        self.texto("THE WORST WAR", 50, (40, 26), (230, 70, 55), negrita=True)
+        self.texto("Apocalipsis: mundo abierto. Saquea, sobrevive, y si puedes, escapa.", 14, (42, 86), GRIS)
+        filas = [(0, "Mapa", cfg.get("nombre_nivel", "San Judas del Valle")), (1, "Modo", "Apocalipsis"),
+                 (3, "Zombis", DENSIDADES[cfg.get("densidad", 1)][0]),
+                 (9, "Dificultad", DIFICULTADES_AP[cfg.get("dif_ap", 1)][0])]
+        for k, (fi, etq, val) in enumerate(filas):
+            y = 120 + k * 36
+            act = fi == fila
+            if act:
+                self.panel((30, y - 6, 540, 33), 130)
+                pygame.draw.rect(self.sup, (230, 70, 55), (30, y - 6, 4, 33))
+            self.texto(etq, 17, (48, y), BLANCO if act else GRIS, negrita=act)
+            self.texto(f"◄  {val}  ►" if act else val, 18, (555, y), AMARILLO if act else BLANCO, "topright", act)
+        y = 290
+        txt = [
+            "Una ciudad muerta, casas por registrar y los muertos que no descansan.",
+            "Come, bebe y duerme. Una mordida puede infectarte: el suero experimental cura.",
+            "Disparos, motores y carreras hacen ruido. De noche ven menos...",
+            "...salvo si llevas la linterna encendida.",
+            "Lugares especiales: hospital, comisaría, armería, base militar, centro comercial,",
+            "ferretería, gasolineras, estación de radio... y unos cuantos secretos.",
+            "Dicen que en la estación de radio todavía se puede pedir rescate.",
+        ]
+        for i, t in enumerate(txt):
+            self.texto(t, 14, (48, y + i * 20), (190, 190, 180))
+        ctr = [("WASD / Shift", "moverse / correr"), ("Clic izq.", "golpear / disparar"),
+               ("Clic der.", "empujar (cuerpo a cuerpo) / apuntar"), ("Mantén E", "registrar muebles, usar"),
+               ("E", "subir al coche, dormir, tomar"), ("I", "mochila"), ("H / J / K", "comer / beber / medicina"),
+               ("B", "vendarse"), ("L", "linterna"), ("1-6 / rueda", "cambiar de arma")]
+        y2 = y + len(txt) * 20 + 16
+        for i, (k, d) in enumerate(ctr):
+            self.texto(f"{k:<14}{d}", 13, (48, y2 + i * 17), (175, 175, 168))
+        if int(tiempo * 2) % 2 == 0:
+            self.texto("ENTER para comenzar", 22, (48, H - 70), AMARILLO, negrita=True)
+        self.texto("↑↓ elegir fila · ←→ cambiar · Esc salir", 14, (48, H - 38), GRIS)
+
+    # ------------------------------------------------------------- campana
+    def _campana(self, pt, j):
+        from .campana_datos import ACTOS
+        W, H = self.w, self.h
+        acto = ACTOS[min(4, pt.idx // 10)]
+        self.texto(f"{acto['titulo']}  ·  MISIÓN {pt.idx + 1}/50", 14, (20, 66), COLOR_ACTO[min(4, pt.idx // 10)])
+        self.texto(pt.m["titulo"].upper(), 18, (20, 84), BLANCO, negrita=True)
+        if pt.objetivo_txt and pt.estado in ("jugando", "caido"):
+            f = fuente(17, True)
+            lineas = envolver("» " + pt.objetivo_txt, f, 520)
+            self.panel((14, 110, 540, 12 + 22 * len(lineas) + (22 if pt.progreso_txt else 0)), 120)
+            for i, l in enumerate(lineas):
+                self.texto(l, 17, (24, 116 + i * 22), AMARILLO, negrita=True)
+            if pt.progreso_txt:
+                self.texto(pt.progreso_txt, 15, (24, 118 + len(lineas) * 22), GRIS)
+        # marcadores de objetivo en pantalla
+        for pos, etiqueta in pt.marcas:
+            p = pt.proyectar(pos, W, H)
+            dist = math.hypot(pos[0] - j.x, pos[2] - j.z)
+            if p is None:
+                continue
+            x, y = int(min(max(p[0], 30), W - 30)), int(min(max(p[1], 40), H - 60))
+            pygame.draw.polygon(self.sup, (0, 0, 0, 160), [(x, y - 11), (x + 11, y), (x, y + 11), (x - 11, y)])
+            pygame.draw.polygon(self.sup, AMARILLO, [(x, y - 8), (x + 8, y), (x, y + 8), (x - 8, y)], 2)
+            self.texto(f"{etiqueta}  {int(dist)} m", 13, (x, y + 13), AMARILLO, "midtop")
+
+    def briefing(self, m, idx, dif, t):
+        from .campana import DIFICULTADES_CAMPANA, RANGOS
+        from .campana_datos import ACTOS
+        W, H = self.w, self.h
+        self.limpiar()
+        self.panel((0, 0, W, H), 175)
+        acto = ACTOS[idx // 10]
+        col = COLOR_ACTO[idx // 10]
+        self.texto(acto["titulo"], 22, (70, 50), col, negrita=True)
+        self.texto(f"MISIÓN {idx + 1} DE 50", 16, (70, 80), GRIS)
+        self.texto(m["titulo"].upper(), 46, (70, 104), BLANCO, negrita=True)
+        self.texto(f"{m['lugar']}  ·  {m['fecha']}", 18, (72, 162), GRIS)
+        self.texto(f"{RANGOS[idx // 10]} Mateo Santiago  ·  Experiencia: {acto['exp']}  ·  Dificultad: "
+                   f"{DIFICULTADES_CAMPANA[dif]}", 16, (72, 188), col)
+        f = fuente(19)
+        y = 236
+        self.texto("SITUACIÓN", 16, (72, y - 4), AMARILLO, negrita=True)
+        y += 22
+        for l in envolver(m["briefing"], f, 760):
+            self.texto(l, 19, (72, y), BLANCO)
+            y += 26
+        y += 14
+        self.texto("OBJETIVOS", 16, (72, y), AMARILLO, negrita=True)
+        y += 24
+        for i, fa in enumerate(m["fases"]):
+            if fa.get("texto") and fa["tipo"] != "dialogo":
+                self.texto(f"{i + 1}. {fa['texto']}", 17, (86, y), (215, 215, 205))
+                y += 23
+        al = m.get("aliados", {})
+        nombres = ", ".join(n for n in al.get("nombres", []))
+        if al:
+            extra = al.get("n", 0)
+            from .campana_datos import PERSONAJES
+            eq = ", ".join(PERSONAJES[n][0] for n in al.get("nombres", []))
+            self.texto(f"Equipo: {eq}{(' + ' + str(extra) + ' soldados') if extra else ''}" if (eq or extra)
+                       else "Equipo: solo", 16, (72, y + 14), GRIS)
+        if int(t * 2) % 2 == 0:
+            self.texto("ENTER  comenzar la misión   ·   Esc  volver", 22, (W / 2, H - 60), AMARILLO, "center", True)
+
+    def mapa_mexico(self, rect, misiones, sel, desbloqueada, completadas, t):
+        x0, y0, w, h = rect
+        lon0, lon1, lat0, lat1 = -118.0, -86.0, 14.0, 33.0
+        k = min(w / (lon1 - lon0), h / (lat1 - lat0))
+        ox = x0 + (w - (lon1 - lon0) * k) / 2
+        oy = y0 + (h - (lat1 - lat0) * k) / 2
+
+        def a(lon, lat):
+            return int(ox + (lon - lon0) * k), int(oy + (lat1 - lat) * k)
+        self.panel(rect, 150)
+        pts = [a(*p) for p in MEXICO]
+        pygame.draw.polygon(self.sup, (60, 70, 52, 200), pts)
+        pygame.draw.polygon(self.sup, (150, 165, 130), pts, 2)
+        usados = {}
+        for i, m in enumerate(misiones):
+            if i > desbloqueada:
+                continue
+            p = a(*m["geo"])
+            n = usados.get(p, 0)
+            usados[p] = n + 1
+            q = (p[0] + (n % 5) * 5 - 10, p[1] + (n // 5) * 5)
+            col = COLOR_ACTO[i // 10]
+            r = 4 if str(i) in completadas else 3
+            pygame.draw.circle(self.sup, col, q, r)
+        m = misiones[sel]
+        p = a(*m["geo"])
+        rad = 9 + int(3 * math.sin(t * 5))
+        pygame.draw.circle(self.sup, AMARILLO, p, rad, 2)
+        pygame.draw.line(self.sup, AMARILLO, (p[0] - 16, p[1]), (p[0] + 16, p[1]), 1)
+        pygame.draw.line(self.sup, AMARILLO, (p[0], p[1] - 16), (p[0], p[1] + 16), 1)
+        self.texto("MÉXICO", 14, (x0 + 12, y0 + 8), GRIS)
+
+    # ------------------------------------------------------------- zombis
+    def _zombies(self, pt, j):
+        from .zombies import POTENCIADORES, VENTAJAS
+        W, H = self.w, self.h
+        # ronda: numero grande en rojo sangre abajo a la izquierda
+        if pt.ronda > 0:
+            parp = pt.t_entre > 0 and int(pt.tiempo * 3) % 2 == 0
+            col = (240, 235, 225) if parp else (170, 18, 14)
+            if pt.ronda <= 5:
+                x = 30
+                for k in range(pt.ronda):
+                    pygame.draw.line(self.sup, col, (x + k * 16, H - 215), (x + k * 16 + 6, H - 285), 8)
+                if pt.ronda == 5:
+                    pygame.draw.line(self.sup, col, (x - 6, H - 235), (x + 74, H - 265), 7)
+            else:
+                self.texto(str(pt.ronda), 80, (24, H - 205), col, "bottomleft", True)
+        quedan = pt.por_generar + pt._vivos_z(True)
+        self.texto(f"ZOMBIS RESTANTES {quedan}" if pt.t_entre <= 0 else "SIGUIENTE RONDA...", 14,
+                   (24, H - 140), GRIS)
+        # puntos de cada jugador (abajo a la derecha, encima de las armas)
+        y = H - 300
+        for s in sorted(pt.militares, key=lambda s: not s.es_jugador):
+            if not hasattr(s, "puntos"):
+                continue
+            col = AMARILLO if s.es_jugador else (BLANCO if s.vivo else (120, 120, 115))
+            est = "" if s.activo else (" (derribado)" if s.vivo else " (caído)")
+            self.texto(f"{s.puntos:>6}", 26 if s.es_jugador else 18, (W - 24, y), col, "topright", True)
+            self.texto(s.nombre[:16] + est, 13, (W - 140 if s.es_jugador else W - 110, y + 6), GRIS, "topright")
+            y += 32 if s.es_jugador else 24
+        # ventajas del jugador
+        x = 24
+        for t in sorted(getattr(j, "ventajas", ())):
+            info = VENTAJAS[t]
+            c = tuple(int(v * 255) for v in info["color"])
+            pygame.draw.rect(self.sup, (0, 0, 0, 170), (x - 2, H - 190, 40, 40))
+            pygame.draw.rect(self.sup, c, (x, H - 188, 36, 36))
+            self.texto(info["nombre"][:2].upper(), 16, (x + 18, H - 170), (20, 20, 20), "center", True)
+            x += 46
+        # potenciadores activos
+        y = H * 0.34
+        for t, rest in sorted(pt.efectos_z.items()):
+            nombre, c = POTENCIADORES[t]
+            col = tuple(int(v * 255) for v in c)
+            self.texto(f"{nombre}  {int(rest)}", 18, (W / 2, y), col, "center", True)
+            y += 24
+        # mision / easter egg
+        me, m = pt.mision_estado, pt.mision
+        tipo = m.get("tipo")
+        lineas = []
+        if me["completada"]:
+            lineas.append("Misión: COMPLETADA")
+        elif tipo == "cine":
+            n = len(m.get("rollos", []))
+            if me["fase"] == 1:
+                lineas.append(f"Función especial: {int(me['t'])} s")
+            else:
+                lineas.append(f"Rollos de película {me['items']}/{n}" + (" · ve al proyector" if me["items"] >= n else ""))
+        elif tipo == "ruta":
+            n = len(m.get("piezas", []))
+            if me["fase"] == 1:
+                lineas.append(f"Transmisión: {int(me['t'])} s")
+            elif not me["construida"]:
+                lineas.append(f"Piezas de antena {me['items']}/{n}")
+            else:
+                lineas.append(f"Relés {len(me['reles'])}/{len(m.get('reles', []))}")
+        elif tipo == "hacienda":
+            if me["jefe"] is not None and me["jefe"].vivo:
+                jf = me["jefe"]
+                lineas.append("EL CHARRO NEGRO")
+                pygame.draw.rect(self.sup, (0, 0, 0, 170), (W // 2 - 202, 58, 404, 14))
+                k = max(0.0, jf.vida) / max(1.0, getattr(jf, "vida_ini", jf.vida))
+                pygame.draw.rect(self.sup, ROJO, (W // 2 - 200, 60, int(400 * min(1.0, k)), 10))
+            else:
+                llenos = sum(1 for v in me["almas"].values() if v is not True and v >= 12)
+                lineas.append(f"Altares {llenos}/{len(m.get('altares', []))}")
+        if not pt.energia and pt.interruptor is not None:
+            lineas.append("Energía: APAGADA")
+        radios = [s for s in pt.secretos if s["tipo"] == "radio"]
+        if radios and any(s["hecho"] for s in radios):
+            lineas.append(f"Radios {sum(s['hecho'] for s in radios)}/{len(radios)}")
+        for i, l in enumerate(lineas):
+            self.texto(l, 15, (20, 70 + i * 20), (200, 190, 170))
+        zona = pt.zona_de(j) if hasattr(pt, "zona_de") else ""
+        if zona:
+            self.texto(zona.upper(), 14, (20, 70 + len(lineas) * 20 + 4), GRIS)
+
+    # ------------------------------------------------------------- conquista
+    @staticmethod
+    def color_dueno(d):
+        return COLOR_EQUIPO[d] if d is not None else (200, 200, 195)
+
+    def _barra_conquista(self, pt, j):
+        W = self.w
+        conq = pt.conq
+        pts = [p for p in conq.puntos if not p.base]
+        ancho = len(pts) * 34
+        x0 = W / 2 - ancho / 2
+        self.panel((int(x0 - 90), 12, int(ancho + 180), 40), 120)
+        self.texto(str(conq.tickets[MILITARES]), 24, (x0 - 14, 32), COLOR_EQUIPO[MILITARES], "midright", True)
+        self.texto(str(conq.tickets[NARCOS]), 24, (x0 + ancho + 14, 32), COLOR_EQUIPO[NARCOS], "midleft", True)
+        for i, p in enumerate(pts):
+            cx = int(x0 + 17 + i * 34)
+            col = self.color_dueno(p.dueno)
+            pygame.draw.rect(self.sup, (0, 0, 0, 170), (cx - 13, 19, 26, 26))
+            # relleno segun el progreso de captura
+            f = abs(p.progreso)
+            if f > 0.01:
+                cp = COLOR_EQUIPO[MILITARES if p.progreso > 0 else NARCOS]
+                h = int(24 * f)
+                pygame.draw.rect(self.sup, (*cp, 200), (cx - 12, 20 + 24 - h, 24, h))
+            pygame.draw.rect(self.sup, col, (cx - 13, 19, 26, 26), 2)
+            self.texto(p.letra, 16, (cx, 32), BLANCO, "center", True)
+            if p.disputado and int(pt.tiempo * 4) % 2 == 0:
+                pygame.draw.rect(self.sup, AMARILLO, (cx - 15, 17, 30, 30), 1)
+        # punto en el que esta el jugador
+        if j.vivo:
+            for p in pts:
+                if (p.x - j.x) ** 2 + (p.z - j.z) ** 2 < p.radio ** 2:
+                    m, n = p.presentes[MILITARES], p.presentes[NARCOS]
+                    if p.dueno == MILITARES and not n:
+                        txt = f"{p.letra} · {p.nombre.upper()} · ASEGURADO"
+                    elif m and n:
+                        txt = f"{p.letra} · {p.nombre.upper()} · DISPUTADO {m} vs {n}"
+                    else:
+                        txt = f"{p.letra} · {p.nombre.upper()} · CAPTURANDO {int(abs(p.progreso) * 100)}%"
+                    self.texto(txt, 16, (W / 2, 62), AMARILLO, "midtop", True)
+                    break
+
+    def mapa(self, pt, rect, jugador=None, sel=None, ops=()):
+        x, y, w, h = rect
+        xmin, xmax, zmin, zmax = pt.nivel.limites
+        k = min(w / (xmax - xmin), h / (zmax - zmin))
+        mw, mh = (xmax - xmin) * k, (zmax - zmin) * k
+        ox, oy = x + (w - mw) / 2, y + (h - mh) / 2
+        self.panel((int(ox), int(oy), int(mw), int(mh)), 140)
+        pygame.draw.rect(self.sup, (120, 120, 115), (int(ox), int(oy), int(mw), int(mh)), 1)
+
+        def a_pant(px, pz):
+            return int(ox + mw - (px - xmin) * k), int(oy + mh - (pz - zmin) * k)
+
+        grande = w > 300
+        for p in pt.conq.puntos:
+            c = a_pant(p.x, p.z)
+            r = max(4, int(p.radio * k))
+            col = self.color_dueno(p.dueno)
+            pygame.draw.circle(self.sup, (*col, 70), c, r)
+            pygame.draw.circle(self.sup, col, c, r, 2)
+            if p in ops:
+                i = ops.index(p)
+                if i == sel:
+                    pygame.draw.circle(self.sup, AMARILLO, c, r + 6, 3)
+                if grande:
+                    self.texto(f"{i + 1}", 14, (c[0] + r + 4, c[1] - r - 4), AMARILLO, "bottomleft", True)
+            if p.base:
+                pygame.draw.rect(self.sup, col, (c[0] - 5, c[1] - 5, 10, 10))
+            else:
+                self.texto(p.letra, 13 if not grande else 16, c, BLANCO, "center", True)
+            if grande:
+                self.texto(p.nombre, 13, (c[0], c[1] + r + 4), GRIS, "midtop")
+        for v in pt.vehiculos:
+            if v.destruido:
+                continue
+            eq = v.equipo
+            if eq == NARCOS or (eq is None and v.origen == NARCOS):
+                continue
+            c = a_pant(v.x, v.z)
+            pygame.draw.rect(self.sup, (150, 200, 230), (c[0] - 3, c[1] - 3, 7, 7))
+        for s in pt.militares:
+            if s.activo and s is not jugador and s.vehiculo is None:
+                pygame.draw.circle(self.sup, COLOR_EQUIPO[MILITARES], a_pant(s.x, s.z), 2)
+            elif s.vivo and s.derribado:
+                pygame.draw.circle(self.sup, ROJO, a_pant(s.x, s.z), 3)
+        if jugador is not None and jugador.vivo:
+            c = a_pant(jugador.x, jugador.z)
+            fx, fz = math.sin(jugador.yaw), math.cos(jugador.yaw)
+            dx, dy = -fx, -fz
+            px, py = -dy, dx
+            pts_ = [(c[0] + dx * 8, c[1] + dy * 8), (c[0] - dx * 4 + px * 4, c[1] - dy * 4 + py * 4),
+                    (c[0] - dx * 4 - px * 4, c[1] - dy * 4 - py * 4)]
+            pygame.draw.polygon(self.sup, AMARILLO, pts_)
+
+    def _despliegue(self, pt):
+        W, H = self.w, self.h
+        self.panel((0, 0, W, H), 170)
+        self.texto("DESPLIEGUE", 36, (W / 2, 62), BLANCO, "midtop", True)
+        ops = pt.opciones_despliegue()
+        sel = pt.despliegue_sel % len(ops) if ops else 0
+        self.mapa(pt, (W / 2 - 330, 130, 660, 430), sel=sel, ops=ops)
+        conq = pt.conq
+        self.texto(f"Tickets  {conq.tickets[MILITARES]}  vs  {conq.tickets[NARCOS]}", 18, (W / 2, 126), GRIS, "midbottom")
+        if ops:
+            p = ops[sel]
+            self.texto(f"Punto: {p.nombre}", 20, (W / 2, H - 132), AMARILLO, "center", True)
+        self.texto(f"Rol: {NOMBRES_ROL.get(pt.config['rol'], pt.config['rol'])}  ·  {DESC_ROL.get(pt.config['rol'], '')}",
+                   15, (W / 2, H - 104), BLANCO, "center")
+        listo = pt.t_despliegue >= 1.5
+        self.texto("A/D o 1-9 punto  ·  W/S rol  ·  " + ("ESPACIO / clic para desplegar" if listo else "preparando..."),
+                   17, (W / 2, H - 74), AMARILLO if listo else GRIS, "center", True)
+
+    def _vehiculo(self, pt, j):
+        W, H = self.w, self.h
+        v = j.vehiculo
+        x, y = W / 2 - 150, H - 70
+        self.panel((int(x), int(y), 300, 52), 140)
+        asiento = {"c": "Conductor", "a": "Artillero", "p": "Pasajero"}[v.t["asientos"][j.asiento][3]]
+        self.texto(f"{v.nombre.upper()} · {asiento}", 15, (x + 10, y + 6), BLANCO, negrita=True)
+        f = max(0.0, v.vida / v.vida_max)
+        pygame.draw.rect(self.sup, (0, 0, 0, 180), (int(x + 10), int(y + 30), 180, 12))
+        pygame.draw.rect(self.sup, (120, 200, 100) if f > 0.35 else ROJO, (int(x + 11), int(y + 31), int(178 * f), 10))
+        self.texto(f"{abs(v.vel) * 3.6:.0f} km/h", 16, (x + 290, y + 26), BLANCO, "topright", True)
 
     def _lente(self, pt):
         """Gotas de sangre pegadas al lente de la camara corporal."""
@@ -215,7 +718,7 @@ class Hud:
     def _mira_optica(self, pt, j):
         W, H = self.w, self.h
         clave = j.arma.tipo.clave
-        if clave == "tirador" and pt.ads > 0.85:
+        if clave in ("tirador", "antimaterial") and pt.ads > 0.85:
             r = int(H * 0.43)
             mascara = pygame.Surface((W, H), pygame.SRCALPHA)
             mascara.fill((0, 0, 0, 255))
@@ -226,7 +729,7 @@ class Hud:
             pygame.draw.line(self.sup, (10, 10, 10, 230), (W // 2, H // 2 - r), (W // 2, H // 2 + r), 2)
             for k in range(1, 5):
                 pygame.draw.line(self.sup, (10, 10, 10, 230), (W // 2 - 8, H // 2 + k * 22), (W // 2 + 8, H // 2 + k * 22), 2)
-        elif clave in ("rifle", "subfusil") and pt.ads > 0.85:
+        elif clave in ("rifle", "subfusil", "carabina", "ametralladora", "mg") and pt.ads > 0.85:
             pygame.draw.circle(self.sup, (255, 40, 30, 120), (W // 2, H // 2), 5)
             pygame.draw.circle(self.sup, (255, 70, 50, 255), (W // 2, H // 2), 2)
 
@@ -252,7 +755,8 @@ class Hud:
                 self.texto("HEMORRAGIA [B]", 14, (236, H - 60), ROJO, negrita=True)
         self.texto(f"VENDAS {j.vendas}", 14, (236, H - 40), GRIS)
         orden = "AVANZAR" if pt.orden == "avanzar" else "SEGUIRME"
-        self.texto(f"ESCUADRA: {orden} [Q]", 15, (20, H - 38), GRIS)
+        if pt.modo != "apocalipsis":
+            self.texto(f"ESCUADRA: {orden} [Q]", 15, (20, H - 38), GRIS)
         if j.clase == "comandante":
             t = pt.t_mortero[j.equipo]
             if t <= 0:
@@ -270,10 +774,18 @@ class Hud:
             self.texto("  ·  ".join(modos), 14, (20, H - 86), GRIS)
 
         # arma
+        if j.vehiculo is not None and j.asiento != j.vehiculo.idx_artillero:
+            return
         a = j.arma
         self.texto(a.tipo.nombre.upper(), 18, (W - 20, H - 80), BLANCO, "bottomright", True)
         if a.tipo.herramienta == "botiquin":
             self.texto(f"{a.cargador} usos", 28, (W - 20, H - 46), BLANCO, "bottomright", True)
+        elif a.tipo.herramienta == "manos":
+            pass
+        elif a.tipo.herramienta == "melee":
+            if a.tipo.cargador < 9000:
+                pct = int(100 * a.cargador / max(1, a.tipo.cargador))
+                self.texto(f"{pct}%", 28, (W - 20, H - 46), ROJO if pct < 20 else BLANCO, "bottomright", True)
         elif a.tipo.herramienta == "radio":
             t = pt.t_mortero[j.equipo]
             self.texto("LISTO" if t <= 0 else f"{int(t)} s", 28, (W - 20, H - 46),
@@ -283,7 +795,8 @@ class Hud:
         else:
             col = ROJO if a.cargador <= a.tipo.cargador * 0.2 else BLANCO
             self.texto(f"{a.cargador} / {a.reserva}", 28, (W - 20, H - 46), col, "bottomright", True)
-        self.texto(f"FRAG {j.frag} [G]   GAS {j.gas} [T]", 15, (W - 20, H - 22), GRIS, "bottomright")
+        if pt.modo != "apocalipsis":
+            self.texto(f"FRAG {j.frag} [G]   GAS {j.gas} [T]", 15, (W - 20, H - 22), GRIS, "bottomright")
         x = W - 20
         for i in range(len(j.armas) - 1, -1, -1):
             sel = i == j.idx_arma
@@ -292,6 +805,16 @@ class Hud:
 
     def marcador(self, pt):
         W, H = self.w, self.h
+        if pt.modo == "zombies":
+            self.panel((W // 2 - 360, 120, 720, 300), 185)
+            self.texto(f"RONDA {pt.ronda}", 26, (W / 2, 134), (200, 30, 25), "midtop", True)
+            self.texto(f"{'JUGADOR':<20}{'PUNTOS':>8}{'BAJAS':>8}   ESTADO", 15, (W / 2 - 330, 180), GRIS)
+            for i, s in enumerate(pt.militares):
+                est = "en pie" if s.activo else ("derribado" if s.vivo else "caído")
+                self.texto(f"{s.nombre[:19]:<20}{getattr(s, 'puntos', 0):>8}{getattr(s, 'bajas_z', 0):>8}   {est}",
+                           16, (W / 2 - 330, 208 + i * 26), AMARILLO if s.es_jugador else BLANCO)
+            self.texto(f"Zombis eliminados {pt.kills_total}", 15, (W / 2, 400), GRIS, "center")
+            return
         self.panel((W // 2 - 400, 90, 800, 520), 185)
         self.texto("MARCADOR", 26, (W / 2, 104), BLANCO, "midtop", True)
         max_filas = 17
@@ -325,39 +848,138 @@ class Hud:
     def menu(self, cfg, fila, tiempo):
         self.limpiar()
         W, H = self.w, self.h
+        if cfg.get("cabezones"):
+            self.texto("MODO CABEZÓN", 16, (W - 20, H - 24), (240, 170, 220), "bottomright", True)
         self.panel((0, 0, 600, H), 150)
-        self.texto("THE WORST WAR", 54, (40, 40), (230, 70, 55), negrita=True)
-        self.texto("Guerra contra el narco · escaramuza táctica", 17, (42, 105), GRIS)
-        self.texto("Una vida por soldado. Si caes, tomas la cámara del siguiente.", 14, (42, 130), GRIS)
-        nombre, desc = INFO_NIVELES[cfg["nivel"]]
+        self.texto("THE WORST WAR", 50, (40, 26), (230, 70, 55), negrita=True)
+        conquista = cfg["modo"] == "conquista"
+        zomb = cfg["modo"] == "zombies"
+        if cfg["modo"] == "campana":
+            self._menu_campana(cfg, fila, tiempo)
+            return
+        if cfg["modo"] == "apocalipsis":
+            self._menu_apocalipsis(cfg, fila, tiempo)
+            return
+        if conquista:
+            sub = "Conquista: captura puntos, refuerzos por tickets, vehículos."
+        elif zomb:
+            sub = "Zombis: rondas infinitas, puntos, puertas, caja misteriosa, ventajas y easter eggs."
+        else:
+            sub = "Escaramuza: una vida por soldado; si caes, tomas la cámara del siguiente."
+        self.texto(sub, 14, (42, 86), GRIS)
+        from .armas import ARMAS
+        from .roles import ARSENALES
+        arsenal = next((a for a in ARSENALES if a[0] == cfg["arsenal"]), ARSENALES[0])
+        tickets = cfg["tickets"] or max(100, int(40 + 6 * (cfg["militares"] + cfg["narcos"])))
         valores = [
-            f"{cfg['nivel'] + 1}. {nombre}",
-            str(cfg["militares"]),
-            str(cfg["narcos"]),
+            f"{cfg['nivel'] + 1}. {cfg.get('nombre_nivel', '')}",
+            dict(MODOS)[cfg["modo"]],
+            str(cfg["militares"]) if not zomb else f"{cfg['militares']} (tú + {cfg['militares'] - 1} bots)",
+            str(cfg["narcos"]) if not zomb else "—",
+            (f"Auto ({tickets})" if not cfg["tickets"] else str(cfg["tickets"])) if conquista else "—",
+            str(cfg["veh_mil"]) if not zomb else "—",
+            str(cfg["veh_nar"]) if not zomb else "—",
+            arsenal[1] if not zomb else "Pistola + cuchillo",
+            (ARMAS[cfg["arma"]].nombre if cfg["arma"] else "Según rol") if not zomb else "—",
             DIFICULTADES[cfg["dificultad"]],
-            NOMBRES_ROL[cfg["rol"]],
+            NOMBRES_ROL[cfg["rol"]] if not zomb else "—",
         ]
-        for i, (etq, val) in enumerate(zip(FILAS_MENU, valores)):
-            y = 172 + i * 46
+        etiquetas = list(FILAS_MENU)
+        if zomb:
+            etiquetas[2] = "Jugadores"
+            etiquetas[3] = "Zombis"
+        for i, (etq, val) in enumerate(zip(etiquetas, valores)):
+            y = 120 + i * 33
             activo = i == fila
             if activo:
-                self.panel((30, y - 8, 540, 40), 130)
-                pygame.draw.rect(self.sup, (230, 70, 55), (30, y - 8, 4, 40))
-            self.texto(etq, 18, (48, y), BLANCO if activo else GRIS, negrita=activo)
-            self.texto(f"◄  {val}  ►" if activo else val, 20, (555, y), AMARILLO if activo else BLANCO,
+                self.panel((30, y - 6, 540, 31), 130)
+                pygame.draw.rect(self.sup, (230, 70, 55), (30, y - 6, 4, 31))
+            self.texto(etq, 17, (48, y), BLANCO if activo else GRIS, negrita=activo)
+            self.texto(f"◄  {val}  ►" if activo else val, 18, (555, y), AMARILLO if activo else BLANCO,
                        "topright", activo)
-        self.texto(desc, 14, (48, 410), GRIS)
-        self.texto(DESC_ROL[cfg["rol"]], 14, (48, 430), (175, 175, 168))
+        y = 120 + len(FILAS_MENU) * 33 + 8
+        self.texto(cfg.get("desc_nivel", ""), 14, (48, y), GRIS)
+        if zomb:
+            self.texto("Compra armas en las paredes, abre puertas, enciende la energía y busca los secretos.", 14,
+                       (48, y + 20), (175, 175, 168))
+            self.texto("E: comprar / usar · mantén E: reparar ventanas · Q: cuchillazo", 14, (48, y + 40),
+                       (175, 175, 168))
+        else:
+            self.texto(f"Arsenal: {arsenal[2]}", 14, (48, y + 20), (175, 175, 168))
+            self.texto(DESC_ROL[cfg["rol"]], 14, (48, y + 40), (175, 175, 168))
         if int(tiempo * 2) % 2 == 0:
-            self.texto("ENTER para desplegar", 22, (48, 462), AMARILLO, negrita=True)
-        self.texto("↑↓ elegir fila · ←→ cambiar (Shift: de 5 en 5) · Esc salir", 14, (48, 494), GRIS)
+            self.texto("ENTER para sobrevivir" if zomb else "ENTER para desplegar", 22, (48, y + 70), AMARILLO,
+                       negrita=True)
+        self.texto("↑↓ elegir fila · ←→ cambiar (Shift: de 5 en 5) · Esc salir", 14, (48, y + 102), GRIS)
+        # controles a la derecha
+        n = len(CONTROLES)
+        self.panel((W - 400, H - 30 - n * 17 - 14, 380, n * 17 + 24), 140)
         for i, (k, d) in enumerate(CONTROLES):
-            col = 40 if i < 9 else 315
-            f = i % 9
-            self.texto(f"{k:<12}{d}", 13, (col, 532 + f * 19), (175, 175, 168))
+            self.texto(f"{k:<16}{d}", 13, (W - 388, H - 30 - n * 17 + i * 17), (190, 190, 182))
         if int(tiempo * 1.5) % 2 == 0:
             pygame.draw.circle(self.sup, (220, 30, 30), (W - 70, 31), 7)
         self.texto("REC", 20, (W - 58, 20), negrita=True)
+
+    def _menu_campana(self, cfg, fila, tiempo):
+        from .campana import DESC_DIFICULTAD, DIFICULTADES_CAMPANA
+        from .campana_datos import ACTOS, MISIONES
+        W, H = self.w, self.h
+        self.panel((0, 0, 600, H), 160)
+        self.texto("THE WORST WAR", 50, (40, 26), (230, 70, 55), negrita=True)
+        self.texto("Campaña: «Hijo del Cerro». De pelón a Murciélago, en 50 misiones.", 14, (42, 86), GRIS)
+        idx = cfg["mision"]
+        m = MISIONES[idx]
+        prog = cfg.get("progreso", {})
+        desb = prog.get("desbloqueada", 0)
+        filas = [("Misión", f"{idx + 1}. {m['titulo']}"), ("Modo", "Campaña"),
+                 ("Dificultad", DIFICULTADES_CAMPANA[cfg["dif_campana"]])]
+        mapa_fila = {0: 0, 1: 1, 9: 2}
+        activa = mapa_fila.get(fila, -1)
+        for i, (etq, val) in enumerate(filas):
+            y = 120 + i * 36
+            act = i == activa
+            if act:
+                self.panel((30, y - 6, 540, 33), 130)
+                pygame.draw.rect(self.sup, (230, 70, 55), (30, y - 6, 4, 33))
+            self.texto(etq, 17, (48, y), BLANCO if act else GRIS, negrita=act)
+            self.texto(f"◄  {val}  ►" if act else val, 18, (555, y), AMARILLO if act else BLANCO, "topright", act)
+        a = idx // 10
+        y = 240
+        self.texto(ACTOS[a]["titulo"], 20, (48, y), COLOR_ACTO[a], negrita=True)
+        self.texto(f"Rango: {ACTOS[a]['rango']}  ·  Experiencia: {ACTOS[a]['exp']}", 15, (48, y + 28), GRIS)
+        f = fuente(15)
+        y += 54
+        for l in envolver(ACTOS[a]["desc"], f, 520):
+            self.texto(l, 15, (48, y), (200, 198, 190))
+            y += 20
+        y += 12
+        self.texto(f"{m['lugar']}", 15, (48, y), BLANCO)
+        self.texto(f"{m['fecha']}", 15, (48, y + 20), GRIS)
+        y += 52
+        self.texto(DESC_DIFICULTAD[cfg["dif_campana"]], 14, (48, y), (175, 175, 168))
+        self.texto("La dificultad también sube sola a lo largo de la campaña.", 14, (48, y + 20), (175, 175, 168))
+        self.texto(f"Progreso: {desb + 1}/50 misiones disponibles  ·  {len(prog.get('completadas', {}))} completadas",
+                   14, (48, y + 44), (175, 175, 168))
+        nal = len(prog.get("alebrijes", []))
+        if nal:
+            self.texto(f"Alebrijes encontrados: {nal}/10" + ("  ·  escribe CHAPULIN en el menú..." if nal >= 10 else ""),
+                       14, (48, y + 64), (240, 170, 220))
+        if int(tiempo * 2) % 2 == 0:
+            self.texto("ENTER para ver la misión", 22, (48, H - 120), AMARILLO, negrita=True)
+        self.texto("↑↓ elegir fila · ←→ cambiar · Esc salir", 14, (48, H - 84), GRIS)
+        self.mapa_mexico((W - 640, 40, 610, 420), MISIONES, idx, desb, prog.get("completadas", {}), tiempo)
+        # lista de misiones del acto
+        x0, y0 = W - 640, 474
+        self.panel((x0, y0, 610, H - y0 - 20), 140)
+        for k in range(10):
+            i = a * 10 + k
+            mm = MISIONES[i]
+            hecha = str(i) in prog.get("completadas", {})
+            bloq = i > desb
+            col = AMARILLO if i == idx else ((130, 130, 125) if bloq else (BLANCO if not hecha else (150, 210, 130)))
+            marca = "✓" if hecha else ("·" if not bloq else "×")
+            self.texto(f"{marca} {i + 1:>2}. {mm['titulo'][:30]}", 14, (x0 + 14 + (k // 5) * 300, y0 + 10 + (k % 5) * 22),
+                       col)
 
     def pausa(self):
         W, H = self.w, self.h
@@ -365,14 +987,58 @@ class Hud:
         self.texto("PAUSA", 52, (W / 2, H / 2 - 120), BLANCO, "center", True)
         self.texto("Esc  continuar   ·   R  reiniciar   ·   M  menú principal", 18, (W / 2, H / 2 - 60), GRIS, "center")
         for i, (k, d) in enumerate(CONTROLES):
-            col = W / 2 - 330 if i < 9 else W / 2 + 20
-            self.texto(f"{k:<12}{d}", 15, (col, H / 2 - 20 + (i % 9) * 24), (200, 200, 192))
+            col = W / 2 - 360 if i < 10 else W / 2 + 20
+            self.texto(f"{k:<16}{d}", 15, (col, H / 2 - 20 + (i % 10) * 24), (200, 200, 192))
 
     def fin(self, pt):
         W, H = self.w, self.h
         self.panel((0, 0, W, H), 170)
+        if pt.modo == "campana":
+            self._fin_campana(pt)
+            return
+        if pt.modo == "apocalipsis":
+            from .apocalipsis import reloj_texto
+            gano = pt.rescate_estado == "hecho"
+            if gano:
+                self.texto("RESCATADO", 60, (W / 2, 150), (130, 210, 110), "center", True)
+                self.texto("El helicóptero se eleva sobre San Judas. Abajo, la ciudad sigue gimiendo.", 20,
+                           (W / 2, 215), BLANCO, "center")
+            else:
+                self.texto("ASÍ TERMINÓ TU HISTORIA", 54, (W / 2, 150), (190, 25, 20), "center", True)
+                self.texto(pt.causa or "Moriste.", 22, (W / 2, 215), BLANCO, "center")
+            horas = int((pt.reloj - pt.nivel.hora[0] * 3600) // 3600)
+            filas = [("Sobreviviste", f"{max(0, horas) // 24} días y {max(0, horas) % 24} horas"),
+                     ("Último día", f"Día {pt.dia} · {reloj_texto(pt)}"), ("Zombis abatidos", str(pt.matados)),
+                     ("Muebles registrados", str(len(pt.registrados))), ("Calaveritas", f"{pt.calaveritas}/5")]
+            for i, (a, b) in enumerate(filas):
+                self.texto(a, 20, (W / 2 - 220, 280 + i * 34), GRIS)
+                self.texto(b, 20, (W / 2 + 220, 280 + i * 34), BLANCO, "topright", True)
+            self.texto("ENTER  nueva partida   ·   Esc  menú", 20, (W / 2, H - 70), AMARILLO, "center")
+            return
+        if pt.modo == "zombies":
+            rondas = max(0, pt.ronda - 1)
+            self.texto("FIN DEL JUEGO", 60, (W / 2, 150), (190, 25, 20), "center", True)
+            self.texto(f"Sobreviviste {rondas} ronda{'s' if rondas != 1 else ''}", 28, (W / 2, 215), BLANCO, "center")
+            self.texto(pt.nivel.nombre, 18, (W / 2, 252), GRIS, "center")
+            m, s = divmod(int(pt.t_partida), 60)
+            filas = [("Duración", f"{m:02d}:{s:02d}"), ("Zombis eliminados", str(pt.kills_total))]
+            for x in pt.militares:
+                filas.append((x.nombre, f"{getattr(x, 'bajas_z', 0)} bajas · {getattr(x, 'puntos', 0)} pts"))
+            me = pt.mision_estado
+            filas.append(("Easter egg", "COMPLETADO" if me["completada"] else "no completado"))
+            filas.append(("Canción secreta", "encontrada" if pt.cancion else "no encontrada"))
+            for i, (k, v) in enumerate(filas):
+                y = 300 + i * 32
+                self.texto(k, 20, (W / 2 - 260, y), GRIS)
+                self.texto(v, 20, (W / 2 + 260, y), BLANCO, "topright", True)
+            self.texto("ENTER  jugar de nuevo   ·   Esc  menú principal", 20, (W / 2, H - 90), AMARILLO, "center")
+            return
         gano = pt.estado == "victoria"
-        self.texto("ZONA ASEGURADA" if gano else "MISIÓN FALLIDA", 56, (W / 2, 150), (130, 210, 110) if gano else ROJO,
+        if pt.conq.activo:
+            titulo = "VICTORIA" if gano else "DERROTA"
+        else:
+            titulo = "ZONA ASEGURADA" if gano else "MISIÓN FALLIDA"
+        self.texto(titulo, 56, (W / 2, 150), (130, 210, 110) if gano else ROJO,
                    "center", True)
         self.texto(pt.nivel.nombre, 20, (W / 2, 205), GRIS, "center")
         st = pt.stats
@@ -385,7 +1051,9 @@ class Hud:
             ("Narcos arrestados", str(st["arrestados"])),
             ("Compañeros reanimados", str(st["reanimados"])),
             ("Cuerpos desmembrados", str(st["desmembrados"])),
-            ("Bajas propias", f"{st['bajas_propias']} de {len(pt.militares)}"),
+            ("Bajas propias", f"{st['bajas_propias']}" + ("" if pt.conq.activo else f" de {len(pt.militares)}")),
+            ("Tickets finales", f"{pt.conq.tickets[MILITARES]} vs {pt.conq.tickets[NARCOS]}") if pt.conq.activo
+            else ("Vehículos", str(len(pt.vehiculos))),
             ("Tus bajas confirmadas", str(st["bajas_jugador"])),
             ("Precisión de tus disparos", f"{precision:.0f}%"),
             ("Uso de fuerza injustificado", str(st["injustificados"])),
@@ -396,6 +1064,45 @@ class Hud:
             col = ROJO if (k.startswith("Uso") and st["injustificados"]) else BLANCO
             self.texto(v, 20, (W / 2 + 260, y), col, "topright", True)
         self.texto("ENTER  jugar de nuevo   ·   Esc  menú principal", 20, (W / 2, H - 90), AMARILLO, "center")
+
+    def _fin_campana(self, pt):
+        W, H = self.w, self.h
+        gano = pt.completada and not pt.fallo
+        m = pt.m
+        if gano:
+            self.texto("MISIÓN CUMPLIDA", 50, (W / 2, 80), (130, 210, 110), "center", True)
+        else:
+            self.texto("MISIÓN FALLIDA", 50, (W / 2, 80), ROJO, "center", True)
+        self.texto(f"{pt.idx + 1}. {m['titulo']}  ·  {m['lugar']}", 18, (W / 2, 124), GRIS, "center")
+        st = pt.stats
+        mm, ss = divmod(int(pt.t_partida), 60)
+        prec = 100 * st["impactos"] / st["disparos"] if st["disparos"] else 0
+        self.texto(f"Duración {mm:02d}:{ss:02d}   ·   Bajas {st['bajas_jugador']}   ·   Precisión {prec:.0f}%   ·   "
+                   f"Detenidos {st['arrestados']}   ·   Reanimados {st['reanimados']}", 16, (W / 2, 154), BLANCO, "center")
+        if gano:
+            d = m.get("despues")
+            if pt.idx >= 49:
+                from .campana import cargar_progreso
+                if len(cargar_progreso().get("alebrijes", [])) >= 10:
+                    d = dict(titulo="El último alebrije", texto=(
+                        d["texto"] + "\n\nEn el altar, junto a la foto de Ramírez y la del Chapulín, Itzel acomoda "
+                        "diez alebrijes de colores. «Los fue dejando el abuelo para que no te perdieras, papá», "
+                        "dice muy seria. Mateo no pregunta cómo. Esa noche, por primera vez en años, duerme sin soñar "
+                        "con la guerra."))
+            if d:
+                self.panel((W // 2 - 460, 196, 920, 380), 150)
+                self.texto(d["titulo"].upper(), 22, (W / 2, 212), AMARILLO, "midtop", True)
+                f = fuente(19)
+                y = 252
+                for l in envolver(d["texto"], f, 860):
+                    self.texto(l, 19, (W // 2 - 430, y), (230, 228, 218))
+                    y += 25
+            fin = pt.idx >= 49
+            self.texto("ENTER  " + ("volver al menú" if fin else "siguiente misión") + "   ·   R  repetir   ·   "
+                       "Esc  menú", 20, (W / 2, H - 70), AMARILLO, "center")
+        else:
+            self.texto(pt.fallo or "La misión fracasó.", 24, (W / 2, H / 2 - 40), BLANCO, "center")
+            self.texto("ENTER  reintentar   ·   Esc  menú", 20, (W / 2, H - 70), AMARILLO, "center")
 
     def cargando(self, texto):
         self.limpiar()

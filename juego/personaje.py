@@ -7,7 +7,7 @@ import numpy as np
 from .armas import ARMAS, Arma
 from .config import MILITARES
 from .mat import Rx, Ry, S, T, direccion
-from .modelos import (apariencia_militar, apariencia_narco, empaquetar, partes_brazos,
+from .modelos import (apariencia_militar, apariencia_narco, apariencia_zombie, empaquetar, partes_brazos,
                       partes_pierna, partes_superiores, pieza)
 from .roles import equipo_rol
 
@@ -28,13 +28,39 @@ CARNE = (0.45, 0.05, 0.04)
 HUESO = (0.85, 0.8, 0.72)
 
 # munones (en el marco de cada grupo)
+CABEZONES = [False]     # easter egg: cabezas gigantes (pinatas, alebrijes o codigo en el menu)
+COAGULO = (0.22, 0.01, 0.01)
+VISCERA = (0.55, 0.16, 0.18)
 MUNON = {
-    "cabeza": empaquetar([pieza((0, 1.535, 0), (0.13, 0.05, 0.13), CARNE),
-                          pieza((0, 1.56, 0), (0.04, 0.04, 0.04), HUESO)]),
-    "brazo_d": empaquetar([pieza((-0.21, 0, 0), (0.12, 0.12, 0.12), CARNE)]),
-    "brazo_i": empaquetar([pieza((0.21, 0, 0), (0.12, 0.12, 0.12), CARNE)]),
-    "pierna": empaquetar([pieza((0, -0.03, 0), (0.17, 0.08, 0.19), CARNE)]),
+    # cuello: carne desgarrada, columna asomando, jirones colgando
+    "cabeza": empaquetar([pieza((0, 1.535, 0), (0.14, 0.05, 0.14), CARNE),
+                          pieza((0, 1.515, 0), (0.17, 0.03, 0.16), COAGULO),
+                          pieza((0, 1.6, -0.02), (0.045, 0.11, 0.045), HUESO),
+                          pieza((0.03, 1.57, 0.04), (0.03, 0.05, 0.03), (0.6, 0.1, 0.1)),
+                          pieza((-0.05, 1.5, 0.07), (0.04, 0.07, 0.02), CARNE),
+                          pieza((0.06, 1.49, -0.06), (0.035, 0.08, 0.02), COAGULO)]),
+    "brazo_d": empaquetar([pieza((-0.21, 0, 0), (0.13, 0.13, 0.13), CARNE),
+                           pieza((-0.24, -0.06, 0.02), (0.04, 0.12, 0.04), HUESO),
+                           pieza((-0.2, -0.09, -0.03), (0.06, 0.08, 0.03), COAGULO)]),
+    "brazo_i": empaquetar([pieza((0.21, 0, 0), (0.13, 0.13, 0.13), CARNE),
+                           pieza((0.24, -0.06, 0.02), (0.04, 0.12, 0.04), HUESO),
+                           pieza((0.2, -0.09, -0.03), (0.06, 0.08, 0.03), COAGULO)]),
+    "pierna": empaquetar([pieza((0, -0.03, 0), (0.18, 0.08, 0.2), CARNE),
+                          pieza((0, -0.12, 0.01), (0.05, 0.14, 0.05), HUESO),
+                          pieza((0.05, -0.1, -0.05), (0.07, 0.1, 0.03), COAGULO),
+                          pieza((-0.06, -0.09, 0.05), (0.05, 0.09, 0.03), (0.6, 0.1, 0.1))]),
 }
+# entranas colgando de un torso abierto (marco "sup")
+EVISCERADO = empaquetar([
+    pieza((0, 1.0, 0.13), (0.24, 0.2, 0.05), COAGULO),
+    pieza((0.03, 0.97, 0.17), (0.09, 0.07, 0.07), VISCERA),
+    pieza((-0.05, 0.92, 0.19), (0.1, 0.06, 0.06), (0.62, 0.2, 0.22)),
+    pieza((0.06, 0.86, 0.2), (0.06, 0.12, 0.06), VISCERA),
+    pieza((-0.02, 0.78, 0.22), (0.05, 0.12, 0.05), (0.5, 0.12, 0.14)),
+    pieza((0.04, 0.7, 0.21), (0.05, 0.1, 0.05), VISCERA),
+    pieza((-0.07, 1.04, 0.15), (0.03, 0.05, 0.08), HUESO),
+    pieza((0.08, 1.06, 0.15), (0.03, 0.05, 0.08), HUESO),
+])
 # puntos de los chorros de sangre: (marco, punto local)
 PUNTO_CHORRO = {"cabeza": ("sup", (0, 1.56, 0)), "brazo_d": ("brazos", (-0.22, 0, 0)),
                 "brazo_i": ("brazos", (0.22, 0, 0)), "pierna_d": ("base", (-0.1, 0.9, 0)),
@@ -42,7 +68,8 @@ PUNTO_CHORRO = {"cabeza": ("sup", (0, 1.56, 0)), "brazo_d": ("brazos", (-0.22, 0
 
 
 class Soldado:
-    def __init__(self, equipo, x, z, yaw, nombre, clase, rol, y_fija=None, mult_reserva=1):
+    def __init__(self, equipo, x, z, yaw, nombre, clase, rol, y_fija=None, mult_reserva=1,
+                 arsenal="estandar", primaria=""):
         self.equipo = equipo
         self.nombre = nombre
         self.clase = clase            # fusilero | medico | granadero | comandante
@@ -53,13 +80,16 @@ class Soldado:
         self.yaw = float(yaw)
         self.pitch = 0.0
         self.pitch_vis = 0.0
-        self.ap = apariencia_militar(clase) if equipo == MILITARES else apariencia_narco(clase)
+        if clase == "zombie":
+            self.ap = apariencia_zombie()
+        else:
+            self.ap = apariencia_militar(clase) if equipo == MILITARES else apariencia_narco(clase)
         sup = partes_superiores(self.ap)
         self.m_torso = empaquetar(sup["torso"])
         self.m_cabeza = empaquetar(sup["cabeza"])
         self.m_pierna = empaquetar(partes_pierna(self.ap))
         self._brazos = {}
-        eq = equipo_rol(equipo, clase, self.estatico)
+        eq = equipo_rol(equipo, clase, self.estatico, arsenal, primaria)
         self.armas = [Arma(ARMAS[k], mult_reserva) for k in eq["armas"]]
         self.idx_arma = eq["primaria"]
         self.frag = eq["frag"]
@@ -83,6 +113,8 @@ class Soldado:
         self.ult_atacante = None
         # gore
         self.perdidos = set()
+        self.heridas = []          # (punto local en el marco "sup", tamano): manchas en el cuerpo
+        self.eviscerado = False
         self.desintegrado = False
         self.chorros = []             # [parte, tiempo restante]
         self._cache = None
@@ -104,6 +136,11 @@ class Soldado:
         self.retroceso = 0.0
         self.es_jugador = False
         self.ia = None
+        self.mult_vel = 1.0
+        self.vehiculo = None          # vehiculo en el que va montado
+        self.asiento = -1
+        self.escuadra = None
+        self.t_muerto = 0.0
 
     # --------------------------------------------------------------- estado
     @property
@@ -114,6 +151,12 @@ class Soldado:
     def activo(self):
         """Puede combatir: vivo, en pie y no rendido."""
         return self.vivo and not self.derribado and not self.rendido and not self.arrestado
+
+    @property
+    def oculto(self):
+        """Dentro de un vehiculo sin asomarse (conductor o pasajero): no recibe balas directas."""
+        v = self.vehiculo
+        return v is not None and self.asiento != v.idx_artillero
 
     @property
     def tendido(self):
@@ -175,9 +218,14 @@ class Soldado:
 
     # --------------------------------------------------------------- fisica
     def mover(self, fis, dx, dz, dt, velocidad):
+        if self.vehiculo is not None:
+            self.vx = self.vz = 0.0
+            self.vel_obj = 0.0
+            return False
         if self.accion is not None or self.tendido:
             dx = dz = 0.0
             velocidad = 0.0
+        velocidad *= self.mult_vel
         tx, tz = dx * velocidad, dz * velocidad
         a = min(1.0, dt * 10)
         self.vx += (tx - self.vx) * a
@@ -274,6 +322,9 @@ class Soldado:
             return "arrestado"
         if self.tendido:
             return "tendido"
+        pose = getattr(self, "pose", None)
+        if pose:
+            return pose
         if self.rendido:
             return "rendido"
         return self.arma.tipo.clave
@@ -342,10 +393,13 @@ class Soldado:
             return None, None
         # los cadaveres ya caidos no cambian: se guarda el resultado
         quieto = not self.vivo and self.t_muerte > 0.7
-        if quieto and self._cache is not None and self._cache[0] == len(self.perdidos):
+        if quieto and self._cache is not None and self._cache[0] == len(self.perdidos) \
+                and self._cache[2:] == (len(self.heridas), self.eviscerado):
             return self._cache[1]
         res = self._matrices()
         self._cache = (len(self.perdidos), res) if quieto else None
+        if quieto:
+            self._cache = (len(self.perdidos), res, len(self.heridas), self.eviscerado)
         return res
 
     def _matrices(self):
@@ -356,6 +410,9 @@ class Soldado:
         if "cabeza" in self.perdidos:
             Ms.append(sup @ MUNON["cabeza"][0])
             Cs.append(MUNON["cabeza"][1])
+        elif CABEZONES[0]:
+            Ms.append(sup @ T(0, 1.5, 0) @ S(2.3, 2.3, 2.3) @ T(0, -1.5, 0) @ self.m_cabeza[0])
+            Cs.append(self.m_cabeza[1])
         else:
             Ms.append(sup @ self.m_cabeza[0])
             Cs.append(self.m_cabeza[1])
@@ -377,6 +434,13 @@ class Soldado:
             if m is not None:
                 Ms.append(MB @ m[0])
                 Cs.append(m[1])
+        if self.eviscerado and not self.desintegrado:
+            Ms.append(sup @ EVISCERADO[0])
+            Cs.append(EVISCERADO[1])
+        if self.heridas:
+            Ms.append(np.stack([sup @ T(*p) @ S(t, t, t * 0.6) for p, t in self.heridas]).astype("f4"))
+            Cs.append(np.array([(0.25 + 0.15 * (k % 3) * 0.3, 0.01, 0.01, 0.0)
+                                for k in range(len(self.heridas))], dtype="f4"))
         if self.vivo and not self.tendido:
             Ms.append(T(self.x, self.y + 0.015, self.z) @ SOMBRA[0])
             Cs.append(SOMBRA[1])
