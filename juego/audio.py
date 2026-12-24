@@ -1,6 +1,7 @@
 """Sonido sintetizado con numpy (sin archivos externos) y reproduccion posicional estereo."""
 import math
 import os
+import sys
 import random
 import re
 
@@ -176,7 +177,7 @@ class Audio:
     def _cargar_archivos(self):
         """Sonidos del usuario en la carpeta sonidos/: grito1.wav, dolor_2.ogg, muerte.mp3...
         El nombre (sin numeros finales) indica el evento; reemplazan al sonido sintetizado."""
-        carpeta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sonidos")
+        carpeta = os.path.join((os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "sonidos")
         if not os.path.isdir(carpeta):
             return
         nuevos = {}

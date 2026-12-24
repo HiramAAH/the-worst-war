@@ -6,6 +6,7 @@ import dataclasses
 import json
 import math
 import os
+import sys
 import random
 
 import numpy as np
@@ -34,7 +35,7 @@ DESC_DIFICULTAD = [
 _BASE = [(0.7, 1.55, 0.55), (1.0, 1.0, 1.0), (1.22, 0.8, 1.3), (1.5, 0.62, 1.75), (1.25, 0.7, 3.3)]
 RANGOS = ["Soldado", "Soldado de primera", "Cabo artillero", "Sargento", "Murciélago"]
 NIVEL_EXP = ["Novato", "Soldado de línea", "Artillero", "Veterano", "Fuerzas especiales"]
-RUTA_GUARDADO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "guardado_campana.json")
+RUTA_GUARDADO = os.path.join((os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "guardado_campana.json")
 
 # claves de los puntos en los mapas que ya existian (en el orden de nivel.puntos)
 CLAVES_VIEJAS = {
