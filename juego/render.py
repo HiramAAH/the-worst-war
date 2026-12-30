@@ -13,11 +13,17 @@ import numpy as np
 import pygame
 
 from . import mallas
+from . import relieve as relieve_mod
 
 SOMBRA_RES = 1536
 SOMBRA_RADIO = 75.0      # media extension (m) de la caja de sombras
 SOMBRA_PROF = 260.0      # media profundidad (m) a lo largo del sol
 SUELO_RES = 1024
+PBR = True               # Iluminacion: PBR (Cook-Torrance) / Simple (la de siempre)
+RELIEVE = True           # Normal maps (relieve por material) / superficies planas
+INSTANCING = True        # Escenario con instancing (+ vegetacion menuda) / todo horneado en una malla
+HIERBA_R = 55.0          # metros: hasta donde se dibuja la vegetacion menuda
+LOD_ESTATICO_D = 65.0    # metros: utileria y vehiculos estaticos pasan a su version simple
 
 COMUN = """
 uniform vec3 u_sol_dir;
@@ -36,7 +42,10 @@ uniform vec3 u_luz_color[8];
 uniform float u_niebla_mov;   // modo terror: niebla a jirones y cielo plano
 uniform float u_t;
 
-vec3 cielo_base(vec3 d) {
+vec3 cielo_g(vec3 d, float k_disco);
+vec3 cielo_base(vec3 d) { return cielo_g(d, 1.0); }
+
+vec3 cielo_g(vec3 d, float k_disco) {
     // gradiente horizonte -> cenit + resplandor del sol (sin disco ni nubes): tambien es el color de la niebla
     float y = d.y;
     vec3 hor = u_niebla_color;
@@ -49,9 +58,26 @@ vec3 cielo_base(vec3 d) {
     float mu = max(dot(d, s), 0.0);
     float sobre = smoothstep(-0.25, 0.05, s.y);
     float banda = 1.0 - t;
-    vec3 glow = u_sol_color * (0.10 * pow(mu, 3.0) * (0.4 + banda) + 0.45 * pow(mu, 24.0) + 0.6 * pow(mu, 300.0));
+    vec3 glow = u_sol_color * (0.10 * pow(mu, 3.0) * (0.4 + banda)
+                               + k_disco * (0.45 * pow(mu, 24.0) + 0.6 * pow(mu, 300.0)));
     c += glow * mix(0.18, 1.0, u_dia) * sobre * (1.0 - 0.9 * u_niebla_mov);
     return c;
+}
+"""
+
+MATERIAL = """
+// (rugosidad, metal) de los presets de instancia (misma tabla que mallas.PRESET_RM)
+const vec2 PRESETS[10] = vec2[10](vec2(0.75, 0.0), vec2(0.25, 1.0), vec2(0.55, 1.0), vec2(0.35, 0.0),
+    vec2(0.5, 0.0), vec2(0.92, 0.0), vec2(0.06, 0.0), vec2(0.97, 0.0), vec2(0.5, 0.0), vec2(0.3, 1.0));
+const float PRESET_REL[10] = float[10](14.0, 5.0, 5.0, 0.0, 12.0, 4.0, 0.0, 7.0, 8.0, 5.0);
+// (rugosidad, metal, capa de relieve)
+vec3 decod_mat(float enc, vec3 def) {
+    if (enc < 0.5) return def;
+    float e = floor(enc - 1.0 + 0.5);
+    float rel = floor(e / 200000.0 + 1e-5);
+    e -= rel * 200000.0;
+    float metal = floor(e / 1000.0 + 1e-4);
+    return vec3((e - metal * 1000.0) / 100.0, metal / 100.0, rel);
 }
 """
 
@@ -94,11 +120,117 @@ float oclusion(vec3 p, vec3 n) {
     return mix(1.0, ao, w);
 }
 
-vec3 sombrear(vec3 base_srgb, vec3 n, vec3 p, float emis) {
+uniform float u_pbr;
+
+const float PI = 3.14159265;
+
+// GGX * Smith (visibilidad) * pi: brdf especular en las mismas unidades que el difuso (sin 1/pi)
+vec3 especular(vec3 n, vec3 v, vec3 l, float ndl, float ndv, float a, vec3 f0) {
+    vec3 h = normalize(l + v);
+    float ndh = max(dot(n, h), 0.0);
+    float a2 = a * a;
+    float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / (dd * dd);
+    float k = a * 0.5;
+    float vis = 0.25 / ((ndl * (1.0 - k) + k) * (ndv * (1.0 - k) + k));
+    float vh = max(dot(v, h), 0.0);
+    vec3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    return D * vis * F;
+}
+
+// aproximacion analitica de la integral del entorno (Karis)
+vec2 env_brdf(float r, float ndv) {
+    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 rr = r * c0 + c1;
+    float a004 = min(rr.x * rr.x, exp2(-9.28 * ndv)) * rr.x + rr.y;
+    return vec2(-1.04, 1.04) * a004 + rr.zw;
+}
+
+// lo que se refleja: cielo arriba, suelo abajo; mas rugoso = mas parecido a la luz ambiente difusa
+vec3 entorno(vec3 r, float rug, vec3 suelo) {
+    // sin el resplandor estrecho del sol: ese brillo ya lo pone el especular directo
+    vec3 cielo = cielo_g(normalize(vec3(r.x, max(r.y, 0.02), r.z)), 0.0);
+    float abajo = smoothstep(0.12, -0.12, r.y);
+    vec3 c = mix(cielo, suelo * 1.15, abajo);
+    vec3 difuso = mix(suelo, u_ambiente, r.y * 0.5 + 0.5);
+    return mix(c, difuso, clamp(rug * 1.1 - 0.05, 0.0, 0.92));
+}
+
+vec3 sombrear_pbr(vec3 base, vec3 n, vec3 p, vec3 v, float dist, float rug, float metal) {
+    vec3 l = -u_sol_dir;
+    float ao = oclusion(p, n);
+    rug = clamp(rug, 0.04, 1.0);
+    float a = max(rug * rug, 0.02);
+    vec3 f0 = mix(vec3(0.04), base, metal);
+    vec3 alb = base * (1.0 - metal);
+    float ndv = max(dot(n, v), 1e-3);
+    if (dot(n, v) < 0.0) n = normalize(n - v * dot(n, v) * 1.01);     // caras vistas de lado
+    ndv = max(dot(n, v), 1e-3);
+    // ambiente: difuso hemisferico + reflejo del entorno con la integral analitica
+    vec3 suelo = u_ambiente * vec3(0.36, 0.33, 0.30) + u_sol_color * 0.05 * max(l.y, 0.0);
+    vec2 ab = env_brdf(rug, ndv);
+    vec3 fa = f0 * ab.x + ab.y;
+    vec3 c = alb * mix(suelo, u_ambiente, n.y * 0.5 + 0.5) * ao * (1.0 - fa);
+    float ndl = dot(n, l);
+    float sh = 1.0;
+    if (ndl > 0.0) {
+        sh = sombra_sol(p, n, ndl);
+        vec3 sol = u_sol_color * sh * mix(0.85, 1.0, ao);
+        vec3 ks = especular(n, v, l, ndl, ndv, a, f0);
+        float fd = 1.0 - pow(1.0 - ndl, 5.0) * 0.04;
+        c += (alb * fd + PI * ks) * sol * ndl;
+    } else if (u_sombra_par.z > 0.0) {
+        sh = 0.0;
+    }
+    vec3 r = reflect(-v, n);
+    float occ_esp = ao * mix(0.4, 1.0, sh) * smoothstep(-0.35, 0.15, dot(r, n) + 0.15);
+    c += entorno(r, rug, suelo) * fa * occ_esp;
+    for (int i = 0; i < 8; i++) {
+        if (i >= u_nluces) break;
+        vec3 d = u_luz_pos[i].xyz - p;
+        float dl = max(length(d), 0.001);
+        vec3 ld = d / dl;
+        float at = clamp(1.0 - dl / u_luz_pos[i].w, 0.0, 1.0);
+        vec3 E = u_luz_color[i] * at * at * mix(0.7, 1.0, ao);
+        float nl = max(dot(n, ld), 0.0);
+        c += alb * E * (0.3 + 0.7 * nl);
+        if (nl > 0.0) c += PI * especular(n, v, ld, nl, ndv, a, f0) * E * nl;
+    }
+    if (u_linterna > 0.0) {
+        vec3 dn = -v;
+        float cd = dot(dn, u_cam_dir);
+        float cono = smoothstep(0.86, 0.975, cd);
+        float halo = smoothstep(0.70, 0.88, cd) * 0.35;
+        float at = 1.0 / (1.0 + 0.007 * dist * dist);
+        vec3 E = vec3(1.0, 0.92, 0.75) * u_linterna * ((cono * 3.6 + halo) + 0.08) * at;
+        c += alb * E * max(ndv, 0.25);
+        // la linterna sale de la camara: brillo de retorno en metal, vidrio y sangre
+        vec3 lf = normalize(v + u_cam_dir * 0.0 + vec3(0.0, -0.08, 0.0));
+        float nlf = max(dot(n, lf), 0.0);
+        if (nlf > 0.0) c += PI * especular(n, v, lf, nlf, ndv, a, f0) * E * nlf * 0.6;
+    }
+    return c;
+}
+
+vec3 sombrear_simple(vec3 base, vec3 n, vec3 p, vec3 v, float dist);
+vec3 niebla(vec3 c, vec3 p, vec3 v, float dist, float emis);
+
+vec3 sombrear(vec3 base_srgb, vec3 n, vec3 p, float emis, vec2 rm) {
     vec3 base = pow(max(base_srgb, vec3(0.0)), vec3(2.2));
     vec3 v = u_cam_pos - p;
     float dist = max(length(v), 0.001);
     v /= dist;
+    vec3 c;
+    if (u_pbr > 0.5) {
+        c = mix(sombrear_pbr(base, n, p, v, dist, rm.x, rm.y), base * u_emis_k, emis);
+    } else {
+        c = mix(sombrear_simple(base, n, p, v, dist), base * u_emis_k, emis);
+    }
+    return niebla(c, p, v, dist, emis);
+}
+
+vec3 sombrear_simple(vec3 base, vec3 n, vec3 p, vec3 v, float dist) {
     vec3 l = -u_sol_dir;
     float ao = oclusion(p, n);
     // ambiente hemisferico: cielo arriba, rebote calido del suelo abajo
@@ -128,7 +260,10 @@ vec3 sombrear(vec3 base_srgb, vec3 n, vec3 p, float emis) {
         float at = 1.0 / (1.0 + 0.007 * dist * dist);
         luz += vec3(1.0, 0.92, 0.75) * u_linterna * ((cono * 3.6 + halo) + 0.08) * at * max(dot(n, -dn), 0.25);
     }
-    vec3 c = mix(base * luz + spec, base * u_emis_k, emis);
+    return base * luz + spec;
+}
+
+vec3 niebla(vec3 c, vec3 p, vec3 v, float dist, float emis) {
     // niebla: el exponente extra compensa que la mezcla en espacio lineal se ve mas densa que en sRGB
     float dens = u_niebla_dens;
     vec3 nieb = cielo_base(-v);
@@ -149,16 +284,63 @@ vec3 sombrear(vec3 base_srgb, vec3 n, vec3 p, float emis) {
 }
 """
 
+RELIEVE_GLSL = """
+uniform sampler2DArray u_nmap;
+uniform float u_relieve_on;
+// por capa: metros por repeticion, fuerza del relieve, oscurecimiento de cavidades
+const float R_ESCALA[15] = float[15](1.0, 1.6, 3.4, 0.8, 0.12, 0.35, 1.2, 1.4, 0.18, 0.9, 0.5, 1.0, 0.2, 0.25, 0.8);
+const float R_FUERZA[15] = float[15](0.0, 0.8, 1.0, 0.75, 0.8, 0.6, 0.9, 1.0, 0.5, 1.0, 0.8, 1.0, 0.6, 0.8, 0.6);
+const float R_CAVIDAD[15] = float[15](0.0, 0.25, 0.16, 0.3, 0.3, 0.1, 0.3, 0.45, 0.15, 0.45, 0.35, 0.2, 0.1, 0.3, 0.2);
+
+// normal map triplanar en el espacio local del objeto (no "resbala" al moverse) con mezcla whiteout
+vec3 relieve(vec3 n_mundo, inout vec3 col) {
+    int k = int(v_mat.z + 0.5);
+    float dist = length(u_cam_pos - v_pos);
+    float f = R_FUERZA[k] * (1.0 - smoothstep(35.0, 90.0, dist));
+    if (f <= 0.002) return n_mundo;
+    vec3 p = v_lpos / R_ESCALA[k];
+    vec3 nl = normalize(v_lnor);
+    vec3 w = pow(abs(nl), vec3(4.0));
+    w /= (w.x + w.y + w.z);
+    float capa = float(k);
+    vec4 tx = texture(u_nmap, vec3(p.zy, capa));
+    vec4 ty = texture(u_nmap, vec3(p.xz, capa));
+    vec4 tz = texture(u_nmap, vec3(p.xy, capa));
+    vec3 nx = tx.xyz * 2.0 - 1.0;
+    vec3 ny = ty.xyz * 2.0 - 1.0;
+    vec3 nz = tz.xyz * 2.0 - 1.0;
+    nx.xy *= f; ny.xy *= f; nz.xy *= f;
+    vec3 sg = sign(nl);
+    nx.x *= sg.x; ny.x *= sg.y; nz.x *= -sg.z;
+    nx = vec3(nx.xy + nl.zy, abs(nx.z) * nl.x);
+    ny = vec3(ny.xy + nl.xz, abs(ny.z) * nl.y);
+    nz = vec3(nz.xy + nl.xy, abs(nz.z) * nl.z);
+    vec3 n = normalize(nx.zyx * w.x + ny.xzy * w.y + nz.xyz * w.z);
+    float h = tx.a * w.x + ty.a * w.y + tz.a * w.z;
+    col *= mix(1.0, 0.55 + 0.9 * h, R_CAVIDAD[k] * f / max(R_FUERZA[k], 1e-3));
+    vec3 r = normalize(v_rot * n);
+    // no voltear la cara: el relieve solo inclina la normal geometrica
+    return dot(r, n_mundo) > 0.05 ? r : n_mundo;
+}
+"""
+
 FS_MUNDO = """
 #version 330
 in vec3 v_pos;
 in vec3 v_normal;
 in vec4 v_color;
 in float v_emis;
+in vec3 v_mat;
+in vec3 v_lpos;
+in vec3 v_lnor;
+in mat3 v_rot;
 out vec4 f_color;
-""" + COMUN + SOMBREAR + """
+""" + COMUN + SOMBREAR + RELIEVE_GLSL + """
 void main() {
-    f_color = vec4(sombrear(v_color.rgb, normalize(v_normal), v_pos, v_emis), v_color.a);
+    vec3 col = v_color.rgb;
+    vec3 n = normalize(v_normal);
+    if (u_relieve_on > 0.5 && v_mat.z > 0.5) n = relieve(n, col);
+    f_color = vec4(sombrear(col, n, v_pos, v_emis, v_mat.xy), v_color.a);
 }
 """
 
@@ -170,15 +352,25 @@ in vec3 in_pos;
 in vec3 in_normal;
 in vec3 in_color;
 in float in_emis;
+in float in_mat;
 out vec3 v_pos;
 out vec3 v_normal;
 out vec4 v_color;
 out float v_emis;
+out vec3 v_mat;
+out vec3 v_lpos;
+out vec3 v_lnor;
+out mat3 v_rot;
+""" + MATERIAL + """
 void main() {
     v_pos = in_pos;
     v_normal = in_normal;
     v_color = vec4(in_color, 1.0);
     v_emis = in_emis;
+    v_mat = decod_mat(in_mat, vec3(0.85, 0.0, 1.0));     // sin material: concreto/yeso
+    v_lpos = in_pos;
+    v_lnor = in_normal;
+    v_rot = mat3(1.0);
     gl_Position = u_vp * vec4(in_pos, 1.0);
 }
 """
@@ -187,25 +379,55 @@ VS_CAJAS = """
 #version 330
 uniform mat4 u_vp;
 uniform float u_vm;
+uniform float u_ondear;      // vegetacion: se mece con el viento y se encoge al borde de su distancia
+uniform float u_t;
+uniform vec3 u_cam_pos;
+uniform float u_hierba_r;
 invariant gl_Position;
 in vec3 in_pos;
 in vec3 in_normal;
 in vec3 in_vcol;
+in float in_vmat;
 in mat4 in_model;
 in vec4 in_color;
 out vec3 v_pos;
 out vec3 v_normal;
 out vec4 v_color;
 out float v_emis;
+out vec3 v_mat;
+out vec3 v_lpos;
+out vec3 v_lnor;
+out mat3 v_rot;
+""" + MATERIAL + """
 void main() {
-    vec4 w = in_model * vec4(in_pos, 1.0);
+    vec4 w;
+    if (u_ondear > 0.5) {
+        vec3 o = in_model[3].xyz;
+        float k = 1.0 - smoothstep(u_hierba_r * 0.65, u_hierba_r, distance(o, u_cam_pos));
+        w = in_model * vec4(in_pos * k, 1.0);
+        float h = max(w.y - o.y, 0.0);
+        vec2 viento = vec2(sin(u_t * 1.6 + o.x * 0.31 + o.z * 0.17) + 0.4 * sin(u_t * 3.7 + o.z * 0.9),
+                           cos(u_t * 1.2 + o.z * 0.27) * 0.6);
+        w.xz += viento * 0.09 * h * h / 0.18;
+    } else {
+        w = in_model * vec4(in_pos, 1.0);
+    }
     v_pos = w.xyz;
     mat3 m = mat3(in_model);
     // normales con escala no uniforme: M * (n / s^2) equivale a la inversa transpuesta para M = R*S
     vec3 s2 = max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), vec3(1e-8));
     v_normal = normalize(m * (in_normal / s2));
+    // espacio local escalado (en metros, sin rotacion): ahi se proyecta el normal map
+    vec3 s = sqrt(s2);
+    v_lpos = in_pos * s;
+    v_lnor = in_normal / s;
+    v_rot = mat3(m[0] / s.x, m[1] / s.y, m[2] / s.z);
     v_color = vec4(in_color.rgb * in_vcol, 1.0);
-    v_emis = in_color.a;
+    // alfa = emisivo + 10 * preset (el tipo de malla ya lo quito el renderizador)
+    float pr = floor(in_color.a / 10.0 + 1e-4);
+    v_emis = in_color.a - pr * 10.0;
+    int ip = int(clamp(pr, 0.0, 9.0));
+    v_mat = ip > 0 ? vec3(PRESETS[ip], PRESET_REL[ip]) : decod_mat(in_vmat, vec3(0.75, 0.0, 14.0));
     gl_Position = u_vp * w;
     if (u_vm > 0.5) gl_Position.z = gl_Position.z * 0.05 - 0.95 * gl_Position.w;
 }
@@ -224,11 +446,22 @@ out vec3 v_pos;
 out vec3 v_normal;
 out vec4 v_color;
 out float v_emis;
+out vec3 v_mat;
+out vec3 v_lpos;
+out vec3 v_lnor;
+out mat3 v_rot;
 void main() {
     v_pos = in_pos * in_scale + in_offset;
     v_normal = in_normal;
     v_color = in_color;
     v_emis = in_emis;
+    // sangre (rojo dominante, oscura): humeda y brillante; lo demas (polvo, casquillos, humo) mate
+    vec3 c = in_color.rgb;
+    float sangre = step(c.g * 2.2 + 0.02, c.r) * step(c.b * 2.2 + 0.02, c.r);
+    v_mat = vec3(mix(vec2(0.85, 0.0), vec2(0.18, 0.0), sangre), 0.0);
+    v_lpos = v_pos;
+    v_lnor = in_normal;
+    v_rot = mat3(1.0);
     gl_Position = u_vp * vec4(v_pos, 1.0);
 }
 """
@@ -252,7 +485,8 @@ in vec4 in_color;
 void main() {
     vec4 w = in_model * vec4(in_pos, 1.0);
     gl_Position = u_vp * w;
-    if (in_color.a > 0.5) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);  // trazadoras / emisivos no proyectan
+    float emis = in_color.a - 10.0 * floor(in_color.a / 10.0 + 1e-4);
+    if (emis > 0.5) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);  // trazadoras / emisivos no proyectan
 }
 """
 
@@ -579,7 +813,7 @@ def _cubo():
 CUBO = _cubo()
 
 
-def malla_cajas(cajas):
+def malla_cajas(cajas, con_mallas=True):
     """Hornea una lista de cajas estaticas en un solo arreglo de vertices (pos, normal, color, emis).
 
     Con graficos detallados: las cajas con `malla` se sustituyen por su malla (unitaria escalada a la caja,
@@ -588,7 +822,7 @@ def malla_cajas(cajas):
     visibles = [c for c in cajas if not (det and getattr(c, "oculta", False))]
     simples = [c for c in visibles if not (det and getattr(c, "malla", 0))]
     partes = [_hornear_cubos(simples, det)]
-    if det:
+    if det and con_mallas:
         grupos = {}
         for c in visibles:
             if getattr(c, "malla", 0):
@@ -597,13 +831,49 @@ def malla_cajas(cajas):
             partes.append(_hornear_malla(t, grupo))
     partes = [p for p in partes if len(p)]
     if not partes:
-        return np.zeros((0, 10), dtype="f4")
+        return np.zeros((0, 11), dtype="f4")
     return np.concatenate(partes).astype("f4")
+
+
+def _SIN_LOD_ESTATICO():
+    """Mallas del escenario que se ven completas a cualquier distancia (siluetas: arboles, rocas, cactus)."""
+    from .mallas_escenario import TIPOS
+    return {t for n, t in TIPOS.items() if n.startswith(("copa", "pino", "palma", "hoja", "roca", "cactus", "nopal",
+                                                         "tronco"))}
+
+
+def instancias_cajas(cajas):
+    """Cajas con malla detallada -> grupos (tipo, datos (n, 20)) para dibujarlas con instancing
+    (una sola copia de cada malla en la GPU) en vez de hornearlas en la malla del nivel."""
+    if not mallas.ACTIVO:
+        return []
+    from .vegetacion import datos_instancias
+    quemado = mallas.mat_preset("quemado")
+    grupos = {}
+    for c in cajas:
+        if getattr(c, "malla", 0) and not getattr(c, "oculta", False):
+            grupos.setdefault(c.malla, []).append(c)
+    out = []
+    for t, grupo in grupos.items():
+        col = np.array([c.color for c in grupo], dtype="f4")
+        alfa = np.array([c.emis + (mallas.BASE_MAT * mallas.PRESETS["quemado"] if c.mat == quemado else 0.0)
+                         for c in grupo], dtype="f4")
+        yaw = np.array([c.yaw for c in grupo], dtype="f8")
+        if grupo[0].origen is not None:
+            P = np.array([c.origen for c in grupo], dtype="f8")
+            uno = np.ones(len(grupo))
+            d = datos_instancias(P[:, 0], P[:, 1], P[:, 2], yaw, uno, uno, uno, col, alfa)
+        else:
+            P = np.array([c.c for c in grupo], dtype="f8")
+            Tm = np.array([c.t for c in grupo], dtype="f8")
+            d = datos_instancias(P[:, 0], P[:, 1], P[:, 2], yaw, Tm[:, 0], Tm[:, 1], Tm[:, 2], col, alfa)
+        out.append((t, d))
+    return out
 
 
 def _hornear_cubos(cajas, oclusion):
     if not cajas:
-        return np.zeros((0, 10), dtype="f4")
+        return np.zeros((0, 11), dtype="f4")
     n = len(cajas)
     C = np.array([c.c for c in cajas], dtype="f4")
     tam = np.array([c.t for c in cajas], dtype="f4")
@@ -628,13 +898,15 @@ def _hornear_cubos(cajas, oclusion):
         f = 1.0 - ao[:, None] * (abajo & lado)
         colores = colores * f[..., None]
     em = np.broadcast_to(emis[:, None, None], (n, 36, 1))
-    return np.concatenate([pos, nor, colores, em], axis=-1).reshape(-1, 10).astype("f4")
+    mt = np.array([getattr(c, "mat", 0.0) or 0.0 for c in cajas], dtype="f4")
+    mt = np.broadcast_to(mt[:, None, None], (n, 36, 1))
+    return np.concatenate([pos, nor, colores, em, mt], axis=-1).reshape(-1, 11).astype("f4")
 
 
 def _hornear_malla(t, cajas):
     d = mallas.datos(t)
     if len(d) == 0:
-        return np.zeros((0, 10), dtype="f4")
+        return np.zeros((0, 11), dtype="f4")
     V, N, VC = d[:, :3], d[:, 3:6], d[:, 6:9]
     n, k = len(cajas), len(d)
     col = np.array([c.color for c in cajas], dtype="f4")
@@ -659,7 +931,10 @@ def _hornear_malla(t, cajas):
                     -sy * nl[..., 0] + cy * nl[..., 2]], axis=-1)
     colores = col[:, None, :] * VC[None, :, :]
     em = np.broadcast_to(emis[:, None, None], (n, k, 1))
-    return np.concatenate([pos, nor, colores, em], axis=-1).reshape(-1, 10).astype("f4")
+    # material: el de la caja (si lo tiene) manda sobre el de los vertices de la malla
+    mc = np.array([getattr(c, "mat", 0.0) or 0.0 for c in cajas], dtype="f4")[:, None]
+    mt = np.where(mc > 0.5, mc, d[None, :, 9])[..., None]
+    return np.concatenate([pos, nor, colores, em, mt], axis=-1).reshape(-1, 11).astype("f4")
 
 
 def malla_terreno(ter, color_fn):
@@ -683,8 +958,9 @@ def malla_terreno(ter, color_fn):
         verts = np.stack([a, b, c], axis=1)
         nn = np.broadcast_to(n[:, None, :], (k, 3, 3))
         cc = np.broadcast_to(col[:, None, :], (k, 3, 3))
-        ee = np.zeros((k, 3, 1), dtype="f4")
-        tris.append(np.concatenate([verts, nn, cc, ee], axis=-1).reshape(-1, 10))
+        ee = np.zeros((k, 3, 2), dtype="f4")
+        ee[..., 1] = mallas.mat(0.92, 0.0, "tierra")
+        tris.append(np.concatenate([verts, nn, cc, ee], axis=-1).reshape(-1, 11))
     return np.concatenate(tris).astype("f4")
 
 
@@ -736,7 +1012,7 @@ class Renderizador:
         self.mundo = (self.p_est, self.p_caja, self.p_part)
 
         self.vbo_cubo = ctx.buffer(CUBO.tobytes())
-        cubo9 = np.concatenate([CUBO, np.ones((len(CUBO), 3), "f4")], axis=1)
+        cubo9 = np.concatenate([CUBO, np.ones((len(CUBO), 3), "f4"), np.zeros((len(CUBO), 1), "f4")], axis=1)
         self.vbo_cubo9 = ctx.buffer(np.ascontiguousarray(cubo9, dtype="f4").tobytes())
         self.tipos = {}          # tipo de malla -> recursos de GPU (ver _tipo)
         self.buf_cajas = ctx.buffer(reserve=80 * 4096, dynamic=True)
@@ -744,10 +1020,10 @@ class Renderizador:
         self.buf_part = ctx.buffer(reserve=44 * 8192, dynamic=True)
         self.buf_trans = ctx.buffer(reserve=44 * 4096, dynamic=True)
         cubo = (self.vbo_cubo, "3f 3f", "in_pos", "in_normal")
-        cubo9 = (self.vbo_cubo9, "3f 3f 3f", "in_pos", "in_normal", "in_vcol")
+        cubo9 = (self.vbo_cubo9, "3f 3f 3f 1f", "in_pos", "in_normal", "in_vcol", "in_vmat")
         inst = (self.buf_cajas, "16f 4f/i", "in_model", "in_color")
         self.vao_cajas = ctx.vertex_array(self.p_caja, [cubo9, inst])
-        self.vao_s_cajas = ctx.vertex_array(self.p_s_caja, [(self.vbo_cubo9, "3f 24x", "in_pos"), inst])
+        self.vao_s_cajas = ctx.vertex_array(self.p_s_caja, [(self.vbo_cubo9, "3f 28x", "in_pos"), inst])
         self.vao_vm = ctx.vertex_array(self.p_caja, [cubo9, (self.buf_vm, "16f 4f/i", "in_model", "in_color")])
         self.tipos[0] = dict(n=36, buf=self.buf_cajas, vao=self.vao_cajas, vao_s=self.vao_s_cajas,
                              buf_vm=self.buf_vm, vao_vm=self.vao_vm)
@@ -805,12 +1081,21 @@ class Renderizador:
         self.tex_ruido = ctx.texture((64, 64), 1, (rng.random((64, 64)) * 255).astype("u1").tobytes())
         self.tex_ruido.filter = (moderngl.LINEAR, moderngl.LINEAR)
         self.tex_hud = textura((ancho, alto))
+        # normal maps por material (generados por codigo, ver relieve.py)
+        capas = relieve_mod.generar()
+        self.tex_relieve = ctx.texture_array((capas.shape[2], capas.shape[1], capas.shape[0]), 4,
+                                             np.ascontiguousarray(capas).tobytes())
+        self.tex_relieve.build_mipmaps()
+        self.tex_relieve.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+        self.tex_relieve.anisotropy = 8.0
         self.vao_est = None
         self.vao_s_est = None
         self.vbo_est = None
+        self.estaticos = []      # grupos instanciados del escenario (ver _cargar_instancias)
+        self._cull = None
 
     # ------------------------------------------------------------------
-    def cargar_malla(self, verts):
+    def cargar_malla(self, verts, instancias=None):
         if self.vao_est is not None:
             self.vao_est.release()
             self.vao_s_est.release()
@@ -818,10 +1103,78 @@ class Renderizador:
         verts = np.ascontiguousarray(verts, dtype="f4")
         self.vbo_est = self.ctx.buffer(verts.tobytes())
         self.vao_est = self.ctx.vertex_array(
-            self.p_est, [(self.vbo_est, "3f 3f 3f 1f", "in_pos", "in_normal", "in_color", "in_emis")])
+            self.p_est, [(self.vbo_est, "3f 3f 3f 1f 1f", "in_pos", "in_normal", "in_color", "in_emis", "in_mat")])
         # mismo VBO, solo posiciones para la pasada de sombras
-        self.vao_s_est = self.ctx.vertex_array(self.p_s_est, [(self.vbo_est, "3f 28x", "in_pos")])
+        self.vao_s_est = self.ctx.vertex_array(self.p_s_est, [(self.vbo_est, "3f 32x", "in_pos")])
         self._hornear_suelo(verts)
+        self._cargar_instancias(instancias or [])
+
+    # ------------------------------------------------------------------ escenario instanciado
+    def _geo(self, t):
+        if t == 0:
+            return (self.vbo_cubo9, "3f 3f 3f 1f", "in_pos", "in_normal", "in_vcol", "in_vmat"), self.vbo_cubo9
+        r = self._tipo(t)
+        return (r["vbo"], "3f 3f 3f 1f", "in_pos", "in_normal", "in_vcol", "in_vmat"), r["vbo"]
+
+    def _variante(self, t, n):
+        ctx = self.ctx
+        geo, vbo = self._geo(t)
+        buf = ctx.buffer(reserve=max(80 * n, 80), dynamic=True)
+        inst = (buf, "16f 4f/i", "in_model", "in_color")
+        return dict(t=t, buf=buf, n=0, vao=ctx.vertex_array(self.p_caja, [geo, inst]),
+                    vao_s=ctx.vertex_array(self.p_s_caja, [(vbo, "3f 28x", "in_pos"), inst]))
+
+    def _cargar_instancias(self, grupos):
+        for g in self.estaticos:
+            for v in g["var"]:
+                v["vao"].release()
+                v["vao_s"].release()
+                v["buf"].release()
+        self.estaticos = []
+        self._cull = None
+        from .mallas_escenario import VEGETACION
+        veg = set(VEGETACION.values())
+        for t, datos in grupos:
+            if datos is None or not len(datos):
+                continue
+            datos = np.ascontiguousarray(datos, dtype="f4")
+            v = mallas.datos(t)
+            r_malla = float(np.sqrt((v[:, :3] ** 2).sum(axis=1)).max())
+            esc = np.sqrt(np.maximum.reduce([(datos[:, 0:3] ** 2).sum(1), (datos[:, 4:7] ** 2).sum(1),
+                                             (datos[:, 8:11] ** 2).sum(1)]))
+            lod = mallas.LOD.get(t)
+            if t in veg or lod is None or t in _SIN_LOD_ESTATICO():
+                lod = None
+            g = dict(t=t, datos=datos, pos=datos[:, 12:15].astype("f4"), radio=(r_malla * esc).astype("f4"),
+                     veg=t in veg, lod=lod, var=[self._variante(t, len(datos))])
+            if lod is not None:
+                g["var"].append(self._variante(lod, len(datos)))
+            self.estaticos.append(g)
+
+    def _actualizar_estaticos(self, cam, alcance):
+        """Recorte por distancia y nivel de detalle (solo se recalcula si la camara se movio)."""
+        if not self.estaticos:
+            return
+        cam = np.asarray(cam, dtype="f4")
+        clave = (alcance,)
+        if self._cull is not None and self._cull[1] == clave and float(np.sum((self._cull[0] - cam) ** 2)) < 4.0:
+            return
+        self._cull = (cam.copy(), clave)
+        for g in self.estaticos:
+            d = np.sqrt(((g["pos"] - cam) ** 2).sum(axis=1)) - g["radio"]
+            vis = d < (HIERBA_R if g["veg"] else alcance)
+            if g["lod"] is None:
+                partes = [vis]
+            else:
+                cerca = vis & (d < LOD_ESTATICO_D)
+                partes = [cerca, vis & ~cerca]
+            for v, m in zip(g["var"], partes):
+                sel = g["datos"][m]
+                v["n"] = self._subir(v["buf"], sel) if len(sel) else 0
+
+    def _lotes_estaticos(self, vegetacion=False):
+        return [(v["vao"], v["vao_s"], v["n"]) for g in self.estaticos if g["veg"] == vegetacion
+                for v in g["var"] if v["n"]]
 
     def _hornear_suelo(self, verts):
         """Mapa de altura del piso visto desde abajo (la superficie horizontal mas baja por celda)."""
@@ -841,7 +1194,7 @@ class Renderizador:
         M[1, 2], M[1, 3] = 2.0 / sz, -1.0 - 2.0 * lo[2] / sz
         M[2, 1], M[2, 3] = 2.0 / ry, -1.0 - 2.0 * y0 / ry
         M[3, 3] = 1.0
-        vao = ctx.vertex_array(self.p_suelo, [(self.vbo_est, "3f 3f 16x", "in_pos", "in_normal")])
+        vao = ctx.vertex_array(self.p_suelo, [(self.vbo_est, "3f 3f 20x", "in_pos", "in_normal")])
         fbo.use()
         fbo.clear(depth=1.0)
         ctx.enable(moderngl.DEPTH_TEST)
@@ -912,10 +1265,10 @@ class Renderizador:
             vbo = ctx.buffer(v.tobytes())
             buf = ctx.buffer(reserve=80 * 64, dynamic=True)
             buf_vm = ctx.buffer(reserve=80 * 16, dynamic=True)
-            geo = (vbo, "3f 3f 3f", "in_pos", "in_normal", "in_vcol")
+            geo = (vbo, "3f 3f 3f 1f", "in_pos", "in_normal", "in_vcol", "in_vmat")
             r = dict(n=len(v), vbo=vbo, buf=buf, buf_vm=buf_vm,
                      vao=ctx.vertex_array(self.p_caja, [geo, (buf, "16f 4f/i", "in_model", "in_color")]),
-                     vao_s=ctx.vertex_array(self.p_s_caja, [(vbo, "3f 24x", "in_pos"),
+                     vao_s=ctx.vertex_array(self.p_s_caja, [(vbo, "3f 28x", "in_pos"),
                                                             (buf, "16f 4f/i", "in_model", "in_color")]),
                      vao_vm=ctx.vertex_array(self.p_caja, [geo, (buf_vm, "16f 4f/i", "in_model", "in_color")]))
             self.tipos[t] = r
@@ -977,6 +1330,10 @@ class Renderizador:
         if not e.get("sombras", True) or float(np.max(sol_col)) < 0.004:
             fuerza = 0.0
         lotes = self._subir_tipos(e.get("cajas"), cam=e["cam_pos"])
+        alcance = float(np.clip(3.6 / max(float(e["niebla_dens"]), 1e-4), 110.0, 450.0))
+        self._actualizar_estaticos(e["cam_pos"], round(alcance / 10) * 10)
+        est = self._lotes_estaticos()
+        veg = self._lotes_estaticos(True)
         smat = np.eye(4)
         if fuerza > 0.0:
             cam = np.asarray(e["cam_pos"], dtype="f8")
@@ -994,10 +1351,12 @@ class Renderizador:
             if self.vao_s_est is not None:
                 self._matriz(self.p_s_est, "u_vp", M)
                 self.vao_s_est.render(moderngl.TRIANGLES)
-            if lotes:
+            if lotes or est:
                 self._matriz(self.p_s_caja, "u_vp", M)
                 for r, n in lotes:
                     r["vao_s"].render(moderngl.TRIANGLES, instances=n)
+                for _, vao_s, n in est:
+                    vao_s.render(moderngl.TRIANGLES, instances=n)
             ctx.polygon_offset = (0.0, 0.0)
 
         # --- escena HDR ---
@@ -1009,7 +1368,8 @@ class Renderizador:
             "u_niebla_dens": float(e["niebla_dens"]), "u_linterna": float(e["linterna"]),
             "u_nluces": int(e["nluces"]), "u_emis_k": float(e.get("emisivo", 3.2)),
             "u_niebla_mov": float(e.get("niebla_mov", 0.0)), "u_t": tiempo,
-            "u_sombra": 3, "u_suelo": 4,
+            "u_sombra": 3, "u_suelo": 4, "u_pbr": 1.0 if (PBR and e.get("pbr", True)) else 0.0,
+            "u_nmap": 7, "u_relieve_on": 1.0 if RELIEVE else 0.0,
             "u_sombra_par": (1.0 / SOMBRA_RES, 1.0 + 1.2 * (1.0 - dia), fuerza, 0.06),
             "u_suelo_par": self.suelo_par,
             "u_suelo_y": (self.suelo_y[0], self.suelo_y[1], self.suelo_y[2] * float(e.get("oclusion", 1.0))),
@@ -1017,6 +1377,7 @@ class Renderizador:
         }
         self.tex_sombra.use(3)
         self.tex_suelo.use(4)
+        self.tex_relieve.use(7)
         self.fbo_hdr.use()
         self.fbo_hdr.clear(niebla[0], niebla[1], niebla[2], 1.0, depth=1.0)
         ctx.enable(moderngl.DEPTH_TEST)
@@ -1027,10 +1388,12 @@ class Renderizador:
         if self.vao_s_est is not None:
             self._matriz(self.p_s_est, "u_vp", e["vp"])
             self.vao_s_est.render(moderngl.TRIANGLES)
-        if lotes:
+        if lotes or est:
             self._matriz(self.p_s_caja, "u_vp", e["vp"])
             for r, n in lotes:
                 r["vao_s"].render(moderngl.TRIANGLES, instances=n)
+            for _, vao_s, n in est:
+                vao_s.render(moderngl.TRIANGLES, instances=n)
         self.fbo_hdr.color_mask = (True, True, True, True)
         self.fbo_hdr.use()
         for p in self.mundo:
@@ -1043,8 +1406,17 @@ class Renderizador:
             self.vao_est.render(moderngl.TRIANGLES)
         for r, n in lotes:
             r["vao"].render(moderngl.TRIANGLES, instances=n)
+        for vao, _, n in est:
+            vao.render(moderngl.TRIANGLES, instances=n)
         self.fbo_hdr.depth_mask = True
         ctx.depth_func = "<"
+        if veg:
+            # vegetacion menuda: sin sombra propia ni pre-pasada (escribe su profundidad aqui)
+            self._u(self.p_caja, "u_ondear", 1.0)
+            self._u(self.p_caja, "u_hierba_r", HIERBA_R)
+            for vao, _, n in veg:
+                vao.render(moderngl.TRIANGLES, instances=n)
+            self._u(self.p_caja, "u_ondear", 0.0)
         self._instancias(self.buf_part, self.vao_part, e.get("opacas"))
         # cielo: solo donde no hay geometria (profundidad == 1)
         pc = self.p_cielo

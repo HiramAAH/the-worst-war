@@ -255,4 +255,14 @@ _DEF = {"torso": _torso, "cadera": _cadera, "cuello": _cuello, "cabeza": _cabeza
         "bolsas": _bolsas, "mochila": _mochila, "bolsa_chica": _bolsa_chica, "paliacate": _paliacate,
         "disco": _disco}
 
-TIPOS = {n: mallas.definir("cuerpo:" + n, f, lod=0) for n, f in _DEF.items()}
+# (rugosidad, metal): tela mate, piel satinada, casco pintado, ojos humedos, botas de cuero
+T_, P_ = "tela", "piel"
+_MAT = {"torso": (0.88, 0, T_), "cadera": (0.88, 0, T_), "cuello": (0.5, 0, P_), "cabeza": (0.5, 0, P_),
+        "ojo": (0.12,), "casco": (0.55, 0, "plastico"), "casco_ala": (0.55, 0, "plastico"),
+        "sombrero_ala": (0.82, 0, T_), "sombrero_copa": (0.82, 0, T_), "gorra": (0.85, 0, T_),
+        "visera": (0.6, 0, "plastico"), "pelo": (0.65, 0, "hojas"), "pierna": (0.9, 0, T_), "bota": (0.42, 0, P_),
+        "brazo": (0.8, 0, T_), "mano": (0.55, 0, P_), "chaleco": (0.8, 0, T_), "bolsas": (0.85, 0, T_),
+        "mochila": (0.85, 0, T_), "bolsa_chica": (0.85, 0, T_), "paliacate": (0.9, 0, T_), "disco": (1.0,)}
+
+TIPOS = {n: mallas.definir("cuerpo:" + n, mallas.con_material(f, *_MAT.get(n, (0.75,))), lod=0)
+         for n, f in _DEF.items()}

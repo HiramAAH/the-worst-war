@@ -12,18 +12,26 @@ def c(r, g, b):
     return (r / 255, g / 255, b / 255)
 
 
-def _col(color, emis, malla):
+# material de las piezas de caja del modo Clasico (en Detallado lo lleva cada malla)
+_PRESET_CLASICO = {"cabeza": "piel", "cuello": "piel", "mano": "piel", "torso": "tela", "cadera": "tela",
+                   "pierna": "tela", "chaleco": "tela", "bolsas": "tela", "mochila": "tela", "gorra": "tela",
+                   "paliacate": "tela", "casco": "pintura", "casco_ala": "pintura", "ojo": "vidrio"}
+
+
+def _col(color, emis, malla, mat=0):
     if malla is None:
-        return (*color, emis)
-    return mallas.color(color, emis, mallas_cuerpo.TIPOS[malla])
+        return mallas.color(color, emis, 0, mat)
+    if not mat and not mallas.ACTIVO:
+        mat = _PRESET_CLASICO.get(malla, 0)
+    return mallas.color(color, emis, mallas_cuerpo.TIPOS[malla], mat)
 
 
-def pieza(off, tam, color, rot=None, emis=0.0, malla=None):
-    """Caja (o malla unitaria detallada `malla`, ver mallas_cuerpo) centrada en off."""
+def pieza(off, tam, color, rot=None, emis=0.0, malla=None, mat=0):
+    """Caja (o malla unitaria detallada `malla`, ver mallas_cuerpo) centrada en off. mat: preset PBR."""
     m = T(*off)
     if rot is not None:
         m = m @ rot
-    return (m @ S(*tam), _col(color, emis, malla))
+    return (m @ S(*tam), _col(color, emis, malla, mat))
 
 
 def segmento(a, b, grosor, color, malla="brazo"):
@@ -185,7 +193,33 @@ def piezas_arma(modelo):
         hd = mallas_armas.piezas(modelo, lambda: _piezas_clasicas(modelo))
         if hd is not None:
             return hd
-    return _piezas_clasicas(modelo)
+    return _materiales_clasicos(modelo)
+
+
+_CACHE_CLASICAS = {}
+
+
+def _materiales_clasicos(modelo):
+    """Piezas de caja del arma con presets PBR por color: grises neutros = metal, madera, negro = polimero."""
+    if modelo not in _CACHE_CLASICAS:
+        out = []
+        for M, col in _piezas_clasicas(modelo):
+            col = tuple(col)
+            r, g, b = col[:3]
+            lum, sat = (r + g + b) / 3, max(r, g, b) - min(r, g, b)
+            if col[3] > 0.05 or col[3] >= mallas.BASE_MAT:
+                pr = 0
+            elif sat < 0.05 and 0.22 < lum < 0.85:
+                pr = "metal_rugoso" if lum < 0.5 else "metal"
+            elif sat < 0.05:
+                pr = "plastico"
+            elif r > g > b and sat > 0.12:
+                pr = 0                      # madera: el valor por defecto (rugoso)
+            else:
+                pr = "pintura"
+            out.append((M, mallas.color(col[:3], col[3], 0, pr) if pr else col))
+        _CACHE_CLASICAS[modelo] = out
+    return _CACHE_CLASICAS[modelo]
 
 
 def _piezas_clasicas(modelo):
@@ -387,11 +421,11 @@ def _extras_rol(ap, p, frente):
         for i in range(13):
             a = (i / 12 - 0.5) * 2.4
             p.append(pieza((math.sin(a) * 0.1, 1.47 - math.cos(a) * 0.075, 0.125 + 0.005 * math.cos(a)),
-                           (0.016, 0.012, 0.01), ORO, emis=0.1, malla="ojo"))
-        p.append(pieza((0, 1.365, 0.13), (0.05, 0.06, 0.014), ORO, emis=0.15, malla="bolsa_chica"))
+                           (0.016, 0.012, 0.01), ORO, emis=0.1, malla="ojo", mat="oro"))
+        p.append(pieza((0, 1.365, 0.13), (0.05, 0.06, 0.014), ORO, emis=0.15, malla="bolsa_chica", mat="oro"))
     elif ap.cadena:
-        p.append(pieza((0, 1.43, 0.125), (0.2, 0.022, 0.012), ORO))
-        p.append(pieza((0, 1.36, 0.13), (0.055, 0.065, 0.012), ORO, emis=0.15))
+        p.append(pieza((0, 1.43, 0.125), (0.2, 0.022, 0.012), ORO, mat="oro"))
+        p.append(pieza((0, 1.36, 0.13), (0.055, 0.065, 0.012), ORO, emis=0.15, mat="oro"))
 
 
 def partes_superiores(ap):
@@ -408,7 +442,7 @@ def partes_superiores(ap):
         p.append(pieza((0, 1.1, 0.16), (0.34, 0.1, 0.06), tuple(v * 0.8 for v in ap.chaleco), malla="bolsas"))
         frente = 0.15
     if mallas.ACTIVO:
-        p.append(pieza((0, 0.99, 0.118), (0.05, 0.035, 0.01), c(150, 150, 140)))     # hebilla
+        p.append(pieza((0, 0.99, 0.118), (0.05, 0.035, 0.01), c(150, 150, 140), mat="metal"))     # hebilla
     _extras_rol(ap, p, frente)
     torso = p
     p = []

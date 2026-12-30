@@ -11,7 +11,7 @@ from .fisica import Terreno
 
 class Caja:
     __slots__ = ("c", "t", "color", "yaw", "solida", "bala", "vista", "emis", "dinamica", "idx_fis", "grupo",
-                 "malla", "oculta", "origen")
+                 "malla", "oculta", "origen", "mat")
 
     def __init__(self, c, t, color, yaw, solida, bala, vista, emis):
         self.c, self.t, self.color, self.yaw = c, t, color, yaw
@@ -22,6 +22,7 @@ class Caja:
         self.malla = 0                # tipo de malla detallada (0 = caja); ver mallas_escenario
         self.oculta = False           # solo fisica: no se dibuja (otra caja lleva la malla visible)
         self.origen = None            # malla "local" (en metros): punto de origen en el mundo
+        self.mat = 0.0                # material PBR (mallas.mat); 0 = segun color / por defecto
 
 
 @dataclass
@@ -117,6 +118,35 @@ def _caminos(H, X, Z, x0, z0, celda, segs, ancho=3.0, caida=6.0):
     return hc + (H - hc) * w
 
 
+# materiales PBR del escenario por color (0..255): vidrios, laminas y charcos
+_VID = mallas.mat_preset("vidrio")
+MAT_ESCENARIO = {
+    (30, 36, 40): _VID, (35, 42, 50): _VID, (40, 48, 56): _VID, (30, 36, 44): _VID, (12, 12, 15): _VID,
+    (30, 40, 52): _VID, (38, 46, 56): _VID, (40, 50, 60): _VID, (40, 60, 80): _VID, (28, 34, 40): _VID,
+    (145, 145, 140): mallas.mat(0.5, 0.75, "lamina"), (140, 140, 136): mallas.mat(0.5, 0.75, "lamina"),
+    (110, 110, 106): mallas.mat(0.55, 0.7, "lamina"), (80, 80, 84): mallas.mat(0.5, 0.7, "lamina"),
+    (170, 170, 165): mallas.mat(0.45, 0.6, "metal"),
+    (26, 30, 38): mallas.mat(0.08),                 # charcos
+    (30, 30, 30): mallas.mat(0.5, 0.6, "metal"),    # rejas, herreria
+}
+_PISO = mallas.mat(0.9, 0.0, "asfalto")
+_MADERA = mallas.mat(0.7, 0.0, "madera")
+
+
+def mat_escenario(color, sx, sy, sz):
+    """Material y relieve de una caja del escenario: por color conocido o por forma (pisos, tablas de madera).
+    Lo demas queda en 0 (el shader le pone yeso/concreto)."""
+    m = MAT_ESCENARIO.get(tuple(color[:3]))
+    if m is not None:
+        return m
+    r, g, b = color[:3]
+    if sy <= 0.08 and sx * sz > 0.8:
+        return _PISO                                   # calles, banquetas, pisos, pasto
+    if r > g > b and r - b > 38 and r < 175 and min(sx, sy, sz) < 0.16:
+        return _MADERA                                 # puertas, tablas, muebles delgados
+    return 0.0
+
+
 class Constructor:
     def __init__(self, semilla):
         self.cajas = []
@@ -134,6 +164,7 @@ class Constructor:
         k = 1 + self.rng.uniform(-var, var)
         col = tuple(min(1.0, ch / 255 * k) for ch in color)
         cj = Caja((x, y + sy / 2, z), (sx, sy, sz), col, yaw, solida, bala, vista, emis)
+        cj.mat = mat_escenario(color, sx, sy, sz)
         if malla is not None and mallas.ACTIVO:
             cj.malla = mallas_escenario.tipo(malla) if isinstance(malla, str) else int(malla)
         self.cajas.append(cj)
@@ -148,6 +179,7 @@ class Constructor:
             return None
         col = tuple(min(1.0, ch / 255) for ch in color)
         cj = Caja((x, y + sy / 2, z), (sx, sy, sz), col, yaw, False, False, False, emis)
+        cj.mat = mat_escenario(color, sx, sy, sz)
         if malla is not None:
             cj.malla = mallas_escenario.tipo(malla) if isinstance(malla, str) else int(malla)
         self.cajas.append(cj)
@@ -171,6 +203,8 @@ class Constructor:
         for t, col in ((tp, tuple(ch / 255 for ch in color)), (tf, fijo)):
             cj = Caja(ref.c, ref.t, col, yaw, False, False, False, 0.0)
             cj.malla, cj.origen = t, (x, y, z)
+            if quemado:
+                cj.mat = mallas.mat_preset("quemado")
             self.cajas.append(cj)
             self.n_extra += 1
 

@@ -872,15 +872,18 @@ class Hud:
             self.texto("MODO TERROR", 22, (W - 24, 56), (int(200 * a), 30, 25), "topright", True)
         nombre = cfg.get("perfil_nombre") or ""
         graf = "Detallado" if cfg.get("graficos", "detallado") == "detallado" else "Clásico"
-        self.panel((0, H - 30, 760, 30), 200)
+        luz = "PBR" if cfg.get("pbr", True) else "Simple"
+        luz += " · F7 relieve: " + ("Sí" if cfg.get("relieve", True) else "No")
+        luz += " · F8 instancing: " + ("Sí" if cfg.get("instancing", True) else "No")
+        self.panel((0, H - 30, 1150, 30), 200)
         if nombre:
             self.texto("PERFIL", 13, (40, H - 23), (150, 150, 145))
             self.texto(nombre, 16, (100, H - 25), AMARILLO, negrita=True)
-            self.texto("F2 perfiles · F3 estadísticas · F4 terror · F5 gráficos: " + graf, 13, (745, H - 23), GRIS,
-                       "topright")
+            self.texto("F2 perfiles · F3 estadísticas · F4 terror · F5 gráficos: " + graf + " · F6 luz: " + luz, 13,
+                       (1135, H - 23), GRIS, "topright")
         else:
-            self.texto("SIN PERFIL: no se guardará · F2 perfil · F4 terror · F5 gráficos: " + graf, 13,
-                       (40, H - 23), ROJO)
+            self.texto("SIN PERFIL: no se guardará · F2 perfil · F4 terror · F5 gráficos: " + graf + " · F6 luz: " + luz,
+                       13, (40, H - 23), ROJO)
 
     def _menu(self, cfg, fila, tiempo):
         self.limpiar()

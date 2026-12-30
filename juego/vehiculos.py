@@ -27,6 +27,24 @@ def _ruedas(ancho, largo, diam, ancho_r=0.3):
 
 
 OL, VID = (88, 94, 62), (30, 36, 40)
+_VIDRIOS = {(30, 36, 40), (35, 42, 50), (40, 48, 56), (30, 36, 44), (12, 12, 15), (30, 40, 52)}
+
+
+def _materiales(C, colores, cuerpo, quemado):
+    """Presets PBR de las piezas de caja (modo Clasico): vidrio, llantas, pintura o quemado."""
+    for i, c in enumerate(colores):
+        if quemado:
+            pr = "quemado"
+        elif c in _VIDRIOS:
+            pr = "vidrio"
+        elif c == (22, 22, 22):
+            pr = "tela"
+        elif c == cuerpo:
+            pr = "pintura"
+        else:
+            continue
+        mallas.con_preset(C[i:i + 1], pr)
+    return C
 LUZ = (255, 250, 220)
 
 TIPOS = {
@@ -151,8 +169,11 @@ class Vehiculo:
                 c = QUEMADO if c != (22, 22, 22) else (15, 15, 15)
             lista.append((*p[:6], c, 0 if quemado else p[7]))
         self.m_cuerpo = empaquetar(_partes(lista))
+        _materiales(self.m_cuerpo[1], [p[6] for p in lista], col, quemado)
         arma = [(*p[:6], QUEMADO if quemado else p[6], 0) for p in t["arma_t"]]
         self.m_arma = empaquetar(_partes(arma)) if arma else None
+        if self.m_arma is not None:
+            _materiales(self.m_arma[1], [p[6] for p in arma], None, quemado)
 
     def _construir_hd(self, col, quemado):
         """Carroceria y torreta detalladas (mallas_vehiculos); los faros siguen siendo cajas emisivas."""
@@ -162,6 +183,8 @@ class Vehiculo:
         piezas_c, piezas_t = mallas_vehiculos.piezas(self.clave, base, quemado, *lods(self.clave))
         luz = [(*p[:6], QUEMADO if quemado else p[6], 0 if quemado else p[7]) for p in luces]
         self.m_cuerpo = empaquetar(piezas_c + _partes(luz))
+        if quemado:
+            mallas.con_preset(self.m_cuerpo[1], "quemado")
         self.m_arma = empaquetar(piezas_t) if piezas_t else None
 
     @property

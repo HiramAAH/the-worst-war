@@ -210,8 +210,109 @@ _DEF = {"tronco": _tronco, "copa0": _copa(0.0), "copa1": _copa(1.7), "copa2": _c
         "roca2": _roca(4.1), "costales": _costales, "barril": _barril, "paquete": _paquete, "poste": _poste,
         "redondo": _redondo, "lampara": _lampara, "tienda": _tienda, "tabla": _tabla}
 
-TIPOS = {n: mallas.definir("esc:" + n, f, lod=0) for n, f in _DEF.items()}
+# (rugosidad, metal) de cada malla del escenario
+_MAT = {"tronco": (0.9, 0, "corteza"), "copa0": (0.72, 0, "hojas"), "copa1": (0.72, 0, "hojas"),
+        "copa2": (0.72, 0, "hojas"), "pino0": (0.8, 0, "hojas"), "pino1": (0.8, 0, "hojas"),
+        "palma_tronco": (0.9, 0, "corteza"), "hoja_palma": (0.6, 0, "hojas"), "cactus": (0.55, 0, "plastico"),
+        "nopal": (0.55, 0, "plastico"), "roca0": (0.82, 0, "roca"), "roca1": (0.82, 0, "roca"),
+        "roca2": (0.82, 0, "roca"), "costales": (0.95, 0, "tela"), "barril": (0.42, 0.35, "metal"),
+        "paquete": (0.35, 0, "plastico"), "poste": (0.75, 0, "madera"), "redondo": (0.7, 0, "madera"),
+        "lampara": (0.4, 0.8, "metal"), "tienda": (0.9, 0, "tela"), "tabla": (0.75, 0, "madera")}
+
+TIPOS = {n: mallas.definir("esc:" + n, mallas.con_material(f, *_MAT.get(n, (0.75,))), lod=0)
+         for n, f in _DEF.items()}
 
 
 def tipo(nombre):
     return TIPOS[nombre]
+
+
+# ------------------------------------------------------------------ vegetacion menuda (instanciada)
+# Mallas "locales" (en metros, base en y = 0) para las miles de matas que siembra vegetacion.py.
+# El color de la instancia (el del suelo) multiplica el degradado de los vertices; las flores traen
+# sus propios colores.
+def _hojas_pasto(m, rng, n, alto, ancho, col_base, col_punta, abre=0.06):
+    for _ in range(n):
+        a = rng.uniform(0, 2 * math.pi)
+        r = rng.uniform(0, abre)
+        bx, bz = math.cos(a) * r, math.sin(a) * r
+        h = alto * rng.uniform(0.6, 1.0)
+        w = ancho * rng.uniform(0.7, 1.2)
+        inc = rng.uniform(0.06, 0.22) * h / alto
+        dx, dz = math.cos(a + rng.uniform(-0.6, 0.6)), math.sin(a + rng.uniform(-0.6, 0.6))
+        px, pz = -dz, dx                                   # ancho de la hoja (perpendicular a la caida)
+        b0 = np.array((bx - px * w, 0.0, bz - pz * w))
+        b1 = np.array((bx + px * w, 0.0, bz + pz * w))
+        mid = np.array((bx + dx * inc * 0.35, h * 0.55, bz + dz * inc * 0.35))
+        m0, m1 = mid - np.array((px, 0, pz)) * w * 0.6, mid + np.array((px, 0, pz)) * w * 0.6
+        tip = np.array((bx + dx * inc, h, bz + dz * inc))
+        fn = np.cross(b1 - b0, tip - b0)
+        fn /= max(np.linalg.norm(fn), 1e-9)
+        nor = fn * 0.35 + np.array((0.0, 1.0, 0.0))        # casi hacia arriba: se ilumina como el suelo
+        nor /= np.linalg.norm(nor)
+        cb, cm, ct = np.array(col_base), (np.array(col_base) + np.array(col_punta)) / 2, np.array(col_punta)
+        m.agregar([b0, b1, m1, b0, m1, m0, m0, m1, tip], [nor] * 9, [cb, cb, cm, cb, cm, cm, cm, cm, ct])
+
+
+def _pasto():
+    m = Malla()
+    with m.material(0.75):
+        _hojas_pasto(m, np.random.default_rng(3), 10, 0.42, 0.028, (0.42, 0.42, 0.42), (1.05, 1.05, 1.0))
+    return m
+
+
+def _flores(petalo, centro):
+    def f():
+        m = Malla()
+        rng = np.random.default_rng(int(sum(petalo) * 100))
+        with m.material(0.7):
+            _hojas_pasto(m, rng, 5, 0.3, 0.018, (0.16, 0.28, 0.1), (0.35, 0.55, 0.2))
+        with m.material(0.55):
+            for i in range(3):
+                a = i * 2.1 + 0.4
+                x, z, y = math.cos(a) * 0.05, math.sin(a) * 0.05, 0.26 + 0.06 * i
+                m.cilindro((x, y - 0.22, z), (x, y, z), 0.004, (0.2, 0.35, 0.12), lados=4, tapas=False)
+                m.elipsoide((x, y, z), (0.05, 0.014, 0.05), petalo, seg=6, anillos=2)
+                m.elipsoide((x, y + 0.008, z), (0.012, 0.008, 0.012), centro, seg=4, anillos=2)
+        return m
+    return f
+
+
+def _arbusto():
+    m = Malla()
+    rng = np.random.default_rng(9)
+    with m.material(0.72, 0.0, "hojas"):
+        for i in range(4):
+            a = i * 1.7
+            r = 0.12 if i else 0.0
+            n0 = len(m.partes)
+            m.elipsoide((math.cos(a) * r, 0.2 + 0.05 * (i % 2), math.sin(a) * r),
+                        (rng.uniform(0.2, 0.28), rng.uniform(0.18, 0.26), rng.uniform(0.2, 0.28)),
+                        g(rng.uniform(0.75, 1.0)), seg=7, anillos=4, y0=-0.4)
+            m.facetar(n0)
+    return m
+
+
+def _piedritas():
+    m = Malla()
+    rng = np.random.default_rng(5)
+    with m.material(0.85, 0.0, "roca"):
+        for i in range(4):
+            a = rng.uniform(0, 6.3)
+            r = rng.uniform(0.0, 0.2)
+            s = rng.uniform(0.035, 0.08)
+            n0 = len(m.partes)
+            m.elipsoide((math.cos(a) * r, s * 0.25, math.sin(a) * r), (s * 1.3, s * 0.7, s),
+                        g(rng.uniform(0.75, 1.0)), seg=5, anillos=2, y0=-0.3)
+            m.facetar(n0)
+    return m
+
+
+VEGETACION = {
+    "pasto": mallas.definir("veg:pasto", _pasto),
+    "flores0": mallas.definir("veg:flores0", _flores((0.98, 0.82, 0.18), (0.9, 0.5, 0.1))),
+    "flores1": mallas.definir("veg:flores1", _flores((0.78, 0.55, 0.92), (0.98, 0.9, 0.4))),
+    "flores2": mallas.definir("veg:flores2", _flores((0.97, 0.96, 0.92), (0.95, 0.8, 0.2))),
+    "arbusto": mallas.definir("veg:arbusto", _arbusto),
+    "piedritas": mallas.definir("veg:piedritas", _piedritas),
+}

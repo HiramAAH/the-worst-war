@@ -31,6 +31,14 @@ GOMA = c(22, 22, 22)
 VIDRIO = c(20, 32, 40)
 ORO = c(232, 190, 60)
 
+# materiales PBR de la paleta (rugosidad, metal)
+_m = mallas.material_color
+_m(NEGRO, 0.5, 0, "plastico"); _m(POLI, 0.58, 0, "plastico"); _m(GRIS, 0.42, 1.0, "metal")
+_m(ACERO, 0.3, 1.0, "metal"); _m(PAVON, 0.38, 0.85, "metal"); _m(HUECO, 0.9)
+_m(MADERA, 0.62, 0, "madera"); _m(MADERA_OSC, 0.66, 0, "madera"); _m(OLIVO, 0.6, 0, "plastico")
+_m(OLIVO_OSC, 0.62, 0, "plastico"); _m(TAN, 0.65, 0, "plastico"); _m(GOMA, 0.92, 0, "goma"); _m(VIDRIO, 0.05)
+_m(ORO, 0.25, 1.0, "metal")
+
 
 # ------------------------------------------------------------------ piezas reutilizables
 def riel(m, z0, z1, y, ancho=0.022, col=PAVON, x=0.0):

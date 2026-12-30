@@ -7,6 +7,7 @@ import sys
 import pygame
 
 from juego import mallas, perfiles
+from juego import render as render_mod
 from juego.audio import Audio
 from juego.config import ALTO, ANCHO, FPS_MAX
 from juego.hud import Hud
@@ -87,6 +88,12 @@ class App:
         c["terror"] = bool(aj.get("terror", False))
         c["graficos"] = "clasico" if aj.get("graficos") == "clasico" else "detallado"
         mallas.ACTIVO = c["graficos"] == "detallado"
+        c["pbr"] = bool(aj.get("pbr", True))
+        render_mod.PBR = c["pbr"]
+        c["relieve"] = bool(aj.get("relieve", True))
+        render_mod.RELIEVE = c["relieve"]
+        c["instancing"] = bool(aj.get("instancing", True))
+        render_mod.INSTANCING = c["instancing"]
         c["progreso"] = cargar_progreso()
         c["dif_campana"] = c["progreso"].get("dificultad", 1)
         c["mision"] = min(c["progreso"]["desbloqueada"], len(MISIONES) - 1)
@@ -273,7 +280,7 @@ class App:
             self.partida = PartidaCampana(None, self.audio, preview=True, config=self.config_partida())
             self.cfg["nombre_nivel"] = MISIONES[i]["titulo"]
             self.cfg["desc_nivel"] = MISIONES[i]["lugar"]
-            self.render.cargar_malla(self.partida.malla)
+            self.render.cargar_malla(self.partida.malla, getattr(self.partida, "instancias", None))
             self.audio.ambiente(self.partida.nivel.sonido, 0.25)
             return
         lista = self.niveles()
@@ -296,7 +303,7 @@ class App:
         self.partida = clase(lista[i], self.audio, preview=True, config=self.config_partida())
         self.cfg["nombre_nivel"] = self.partida.nivel.nombre
         self.cfg["desc_nivel"] = self.partida.nivel.descripcion
-        self.render.cargar_malla(self.partida.malla)
+        self.render.cargar_malla(self.partida.malla, getattr(self.partida, "instancias", None))
         self.audio.ambiente(self.partida.nivel.sonido, 0.25)
 
     def capturar_raton(self, si):
@@ -363,6 +370,26 @@ class App:
                     mallas.ACTIVO = det
                     perfiles.guardar_ajustes(self.cfg)
                     self.avisar("GRÁFICOS: DETALLADO" if det else "GRÁFICOS: CLÁSICO (cajas)")
+                    self._preparar_menu()
+                    return True
+                if k == pygame.K_F6:
+                    self.cfg["pbr"] = not self.cfg.get("pbr", True)
+                    render_mod.PBR = self.cfg["pbr"]
+                    perfiles.guardar_ajustes(self.cfg)
+                    self.avisar("ILUMINACIÓN: PBR (materiales)" if self.cfg["pbr"] else "ILUMINACIÓN: SIMPLE")
+                    return True
+                if k == pygame.K_F7:
+                    self.cfg["relieve"] = not self.cfg.get("relieve", True)
+                    render_mod.RELIEVE = self.cfg["relieve"]
+                    perfiles.guardar_ajustes(self.cfg)
+                    self.avisar("RELIEVE: NORMAL MAPS" if self.cfg["relieve"] else "RELIEVE: PLANO")
+                    return True
+                if k == pygame.K_F8:
+                    self.cfg["instancing"] = not self.cfg.get("instancing", True)
+                    render_mod.INSTANCING = self.cfg["instancing"]
+                    perfiles.guardar_ajustes(self.cfg)
+                    self.avisar("INSTANCING: SÍ (escenario + vegetación)" if self.cfg["instancing"]
+                                else "INSTANCING: NO (malla horneada)")
                     self._preparar_menu()
                     return True
                 if k == pygame.K_F3 and perfiles.ACTUAL:

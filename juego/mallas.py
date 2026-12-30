@@ -20,7 +20,7 @@ import numpy as np
 ACTIVO = True          # Graficos: Detallado (True) / Clasico (False)
 
 _FABRICAS = []         # tipo-1 -> funcion que construye la malla
-_DATOS = {}            # tipo -> arreglo (n, 9) f4: pos, normal, color
+_DATOS = {}            # tipo -> arreglo (n, 10) f4: pos, normal, color, material (ver mat)
 _NOMBRES = {}          # nombre -> tipo
 LOD = {}               # tipo -> tipo simplificado para lejos (0 = cubo unitario)
 LOD_DIST = 32.0        # metros
@@ -58,32 +58,119 @@ def datos(t):
         v = _FABRICAS[t - 1]()
         if isinstance(v, Malla):
             v = v.resultado()
-        v = np.ascontiguousarray(v, dtype="f4").reshape(-1, 9)
+        v = np.asarray(v, dtype="f4")
+        if v.ndim == 2 and v.shape[1] == 9:
+            v = np.concatenate([v, np.zeros((len(v), 1), "f4")], axis=1)
+        v = np.ascontiguousarray(v, dtype="f4").reshape(-1, 10)
         if len(v) == 0:
-            v = np.zeros((3, 9), dtype="f4")     # malla vacia: un triangulo degenerado (no se ve)
+            v = np.zeros((3, 10), dtype="f4")    # malla vacia: un triangulo degenerado (no se ve)
         _DATOS[t] = v
     return _DATOS[t]
 
 
 BASE = 100.0
+BASE_MAT = 10.0
+
+# --- materiales PBR ---------------------------------------------------------------------------------
+# Por instancia: un preset (0-9) en el alfa: alfa = emisivo + BASE_MAT * preset + BASE * tipo.
+# Por vertice: un flotante mat(rugosidad, metal, relieve) = 1 + rug*100 + 1000 * metal*100 + 200000 * relieve
+# (0 = sin especificar). El relieve es la capa del normal map (ver RELIEVES y render.texturas_relieve).
+# Prioridad en el shader: preset de instancia != 0 > material del vertice > valor por defecto.
+PRESETS = {"normal": 0, "metal": 1, "metal_rugoso": 2, "pintura": 3, "plastico": 4, "tela": 5,
+           "vidrio": 6, "quemado": 7, "piel": 8, "oro": 9}
+# (rugosidad, metal) de cada preset (el shader lleva la misma tabla)
+PRESET_RM = [(0.75, 0.0), (0.25, 1.0), (0.55, 1.0), (0.35, 0.0), (0.5, 0.0), (0.92, 0.0),
+             (0.06, 0.0), (0.97, 0.0), (0.5, 0.0), (0.3, 1.0)]
 
 
-def color(col, emis, t):
-    """Color de instancia (r, g, b, alfa) que lleva el tipo de malla t."""
-    return (*col[:3], float(emis) + BASE * t)
+# capas del normal map (0 = superficie lisa, sin relieve)
+RELIEVES = {"liso": 0, "yeso": 1, "tierra": 2, "madera": 3, "tela": 4, "metal": 5, "asfalto": 6, "roca": 7,
+            "piel": 8, "corteza": 9, "hojas": 10, "lamina": 11, "plastico": 12, "goma": 13, "generico": 14}
+N_RELIEVES = 15
+# relieve de cada preset de instancia (el shader lleva la misma tabla)
+PRESET_RELIEVE = [14, 5, 5, 0, 12, 4, 0, 7, 8, 5]
+
+
+def relieve(k):
+    return RELIEVES[k] if isinstance(k, str) else int(k)
+
+
+def mat(rug, metal=0.0, rel=0):
+    """Codigo de material por vertice."""
+    return (1.0 + round(max(0.0, min(1.0, rug)) * 100) + 1000.0 * round(max(0.0, min(1.0, metal)) * 100)
+            + 200000.0 * relieve(rel))
+
+
+def mat_preset(nombre):
+    i = PRESETS[nombre]
+    return mat(*PRESET_RM[i], PRESET_RELIEVE[i])
+
+
+_MAT_COLOR = {}        # color (redondeado) -> codigo de material: los colores con nombre llevan su material
+
+
+def _clave(col):
+    return tuple(round(float(x), 3) for x in col[:3])
+
+
+def material_color(col, rug, metal=0.0, rel=0):
+    """Asocia un material a un color de paleta (se aplica al agregar con ese color). Devuelve col."""
+    _MAT_COLOR[_clave(col)] = mat(rug, metal, rel)
+    return col
+
+
+def mat_de_color(col, defecto=0.0):
+    return _MAT_COLOR.get(_clave(col), defecto)
+
+
+def color(col, emis, t, preset=0):
+    """Color de instancia (r, g, b, alfa) que lleva el tipo de malla t (y un preset de material)."""
+    if isinstance(preset, str):
+        preset = PRESETS[preset]
+    return (*col[:3], float(emis) + BASE_MAT * preset + BASE * t)
 
 
 def separar(alfa):
-    """alfa codificado -> (tipo entero, emisivo)."""
+    """alfa codificado -> (tipo entero, resto = emisivo + BASE_MAT * preset)."""
     t = np.floor((np.asarray(alfa, dtype="f8") + 1e-3) / BASE)
     return t.astype(np.int32), (alfa - t * BASE).astype("f4")
 
 
+def emis_de(alfa):
+    """Solo el emisivo de un alfa codificado."""
+    a = np.asarray(alfa, dtype="f8")
+    return a - BASE_MAT * np.floor((a + 1e-3) / BASE_MAT)
+
+
 def emis_minimo(C, v):
-    """Sube el emisivo de cada instancia a por lo menos v sin perder el tipo de malla."""
-    t = np.floor((C[:, 3] + 1e-3) / BASE)
-    C[:, 3] = t * BASE + np.maximum(C[:, 3] - t * BASE, v)
+    """Sube el emisivo de cada instancia a por lo menos v sin perder el tipo de malla ni el material."""
+    a = C[:, 3].astype("f8")
+    k = np.floor((a + 1e-3) / BASE_MAT) * BASE_MAT
+    C[:, 3] = k + np.maximum(a - k, v)
     return C
+
+
+def con_preset(C, preset):
+    """Pone el preset de material a todas las instancias (arreglo (n, 4) o (n, 20) de colores)."""
+    if isinstance(preset, str):
+        preset = PRESETS[preset]
+    a = C[:, -1].astype("f8")
+    t = np.floor((a + 1e-3) / BASE)
+    C[:, -1] = t * BASE + BASE_MAT * preset + emis_de(a - t * BASE)
+    return C
+
+
+def con_material(fabrica, rug, metal=0.0, rel=0):
+    """Envuelve una fabrica de malla: los vertices sin material propio toman (rug, metal, relieve)."""
+    def f():
+        v = fabrica()
+        v = v.resultado() if isinstance(v, Malla) else np.asarray(v, dtype="f4")
+        v = np.array(v, dtype="f4").reshape(len(v), -1)
+        if v.shape[1] == 9:
+            v = np.concatenate([v, np.zeros((len(v), 1), "f4")], axis=1)
+        v[v[:, 9] < 0.5, 9] = mat(rug, metal, rel)
+        return v
+    return f
 
 
 def triangulos():
@@ -148,6 +235,16 @@ class Malla:
     def __init__(self):
         self.partes = []
         self.M = np.eye(4)
+        self.mat = None          # material fijo (codigo de mat()) mientras dure `material`
+
+    @contextmanager
+    def material(self, rug, metal=0.0, rel=0):
+        prev = self.mat
+        self.mat = mat(rug, metal, rel)
+        try:
+            yield self
+        finally:
+            self.mat = prev
 
     @contextmanager
     def local(self, m):
@@ -158,22 +255,27 @@ class Malla:
         finally:
             self.M = prev
 
-    def agregar(self, pos, nor, col):
-        """pos/nor (n,3) en orden de triangulos; col (3,) o (n,3)."""
+    def agregar(self, pos, nor, col, m=None):
+        """pos/nor (n,3) en orden de triangulos; col (3,) o (n,3); m = codigo de material (o por color)."""
         pos = np.asarray(pos, dtype="f8").reshape(-1, 3)
         nor = np.asarray(nor, dtype="f8").reshape(-1, 3)
         P = pos @ self.M[:3, :3].T + self.M[:3, 3]
         Nn = nor @ _rot_normal(self.M).T
         Nn /= np.maximum(np.linalg.norm(Nn, axis=1, keepdims=True), 1e-9)
         col = np.asarray(col, dtype="f8")
+        if m is None:
+            m = self.mat
+        if m is None:
+            m = mat_de_color(col) if col.ndim == 1 else 0.0
         if col.ndim == 1:
             col = np.broadcast_to(col, (len(P), 3))
-        self.partes.append(np.concatenate([P, Nn, col], axis=1))
+        mm = np.full((len(P), 1), float(m))
+        self.partes.append(np.concatenate([P, Nn, col, mm], axis=1))
         return self
 
     def resultado(self):
         if not self.partes:
-            return np.zeros((0, 9), dtype="f4")
+            return np.zeros((0, 10), dtype="f4")
         return np.concatenate(self.partes).astype("f4")
 
     # -------------------------------------------------------------- primitivas
@@ -351,7 +453,8 @@ class Malla:
         pos = np.stack([P[a], P[b], P[cc], P[a], P[cc], P[d]], axis=2).reshape(-1, 3)
         nor = np.stack([N[a], N[b], N[cc], N[a], N[cc], N[d]], axis=2).reshape(-1, 3)
         cols = np.stack([C[a], C[b], C[cc], C[a], C[cc], C[d]], axis=2).reshape(-1, 3)
-        return self.agregar(pos, nor, cols)
+        m = self.mat if self.mat is not None else mat_de_color(np.asarray(col, dtype="f8").reshape(-1)[:3])
+        return self.agregar(pos, nor, cols, m)
 
     def loft(self, secciones, col, seg=16, p=2.0, colfn=None, tapa_abajo=True, tapa_arriba=True):
         """Solido de secciones horizontales (superelipses).

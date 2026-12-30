@@ -32,6 +32,12 @@ CALAVERA = c(150, 20, 18)
 AMBAR = c(200, 120, 30)
 HUECO = c(10, 10, 10)
 
+_m = mallas.material_color
+_m(LLANTA, 0.88, 0, "goma"); _m(CARA_LLANTA, 0.85, 0, "goma"); _m(RIN, 0.35, 1.0, "metal")
+_m(RIN_OSC, 0.5, 1.0, "metal"); _m(CROMO, 0.12, 1.0); _m(NEGRO, 0.55, 0, "plastico")
+_m(PLASTICO, 0.6, 0, "plastico"); _m(VIDRIO, 0.04); _m(VIDRIO_POLAR, 0.04); _m(CALAVERA, 0.2)
+_m(AMBAR, 0.2); _m(HUECO, 0.95)
+
 
 def g(k):
     return (k, k, k)
@@ -168,7 +174,7 @@ def _malla_mg_local(M):
     d = mallas.datos(mallas_armas._definir("mg", mallas_armas._ARMAS["mg"])).astype("f8")
     P = d[:, :3] @ M[:3, :3].T + M[:3, 3]
     N = d[:, 3:6] @ M[:3, :3].T
-    return np.concatenate([P, N, d[:, 6:9]], axis=1)
+    return np.concatenate([P, N, d[:, 6:10]], axis=1)
 
 
 # ------------------------------------------------------------------ tecnica (pickup)
@@ -408,12 +414,29 @@ _DEF = {
     "suv": (_suv_pintura, _suv_fijo, None),
 }
 _TIPOS = {}
+# rugosidad de la pintura de cada vehiculo (mate militar, brillo de agencia en la SUV)
+_RUG_PINTURA = {"humvee": 0.72, "tecnica": 0.32, "autobus": 0.42, "suv": 0.22, "sedan": 0.3, "camion": 0.76}
+# pintura militar mate con textura; las de agencia, lisas
+_REL_PINTURA = {"humvee": "plastico", "camion": "plastico"}
+
+
+def _pintada(fabrica, clave):
+    """La malla de pintura con su material (solo donde los vertices no traen uno propio)."""
+    def f():
+        v = fabrica()
+        v = v.resultado() if isinstance(v, Malla) else np.asarray(v, dtype="f4")
+        v = np.array(v, dtype="f4")
+        if v.shape[1] == 9:
+            v = np.concatenate([v, np.zeros((len(v), 1), "f4")], axis=1)
+        v[v[:, 9] < 0.5, 9] = mallas.mat(_RUG_PINTURA.get(clave, 0.4), 0.0, _REL_PINTURA.get(clave, 0))
+        return v
+    return f
 
 
 def _tipos(clave, lod_pintura, lod_fijo, lod_torreta):
     if clave not in _TIPOS:
         fp, ff, ft = _DEF[clave]
-        tp = mallas.definir("veh:%s:pintura" % clave, fp,
+        tp = mallas.definir("veh:%s:pintura" % clave, _pintada(fp, clave),
                             lod=mallas.definir("veh_lod:%s:pintura" % clave, lambda: mallas.desde_piezas(lod_pintura())))
         tf = mallas.definir("veh:%s:fijo" % clave, ff,
                             lod=mallas.definir("veh_lod:%s:fijo" % clave, lambda: mallas.desde_piezas(lod_fijo())))
@@ -444,7 +467,7 @@ def tipos_estaticos(clave):
         tp, tf, _ = _tipos(clave, *vehiculos.lods(clave))
         return tp, tf
     fp, ff = _ESTATICOS[clave]
-    return (mallas.definir("veh:%s:pintura" % clave, fp), mallas.definir("veh:%s:fijo" % clave, ff))
+    return (mallas.definir("veh:%s:pintura" % clave, _pintada(fp, clave)), mallas.definir("veh:%s:fijo" % clave, ff))
 
 
 def piezas(clave, color, quemado, lod_pintura, lod_fijo, lod_torreta):
@@ -452,6 +475,7 @@ def piezas(clave, color, quemado, lod_pintura, lod_fijo, lod_torreta):
     tp, tf, tt = _tipos(clave, lod_pintura, lod_fijo, lod_torreta)
     I = np.eye(4, dtype="f4")
     fijo = (0.3, 0.28, 0.26) if quemado else (1.0, 1.0, 1.0)
-    cuerpo = [(I, mallas.color(color, 0.0, tp)), (I, mallas.color(fijo, 0.0, tf))]
-    torreta = [(I, mallas.color(fijo, 0.0, tt))] if tt is not None else None
+    pr = "quemado" if quemado else 0
+    cuerpo = [(I, mallas.color(color, 0.0, tp, pr)), (I, mallas.color(fijo, 0.0, tf, pr))]
+    torreta = [(I, mallas.color(fijo, 0.0, tt, pr))] if tt is not None else None
     return cuerpo, torreta

@@ -20,7 +20,8 @@ from . import personaje as _personaje
 from . import secretos
 from . import terror
 from . import mallas, mallas_escenario
-from .render import malla_cajas, malla_terreno
+from . import render as _render
+from .render import instancias_cajas, malla_cajas, malla_terreno
 from .roles import NOMBRE_ROL, asignar_roles
 
 GRITOS_JUGADOR = ["¡Ejército Mexicano! ¡Suelten las armas!", "¡Al suelo! ¡Manos arriba!",
@@ -77,10 +78,7 @@ class Partida(ModoGuerra):
         self.preview = preview
         self.fis = Fisica(n.cajas, n.terreno, n.limites, n.suelo_color)
         self.nav = Navegacion(self.fis, n.limites, n.celda_nav)
-        partes = [malla_cajas([c for c in n.cajas if not c.dinamica and c.grupo is None])]
-        if n.terreno is not None:
-            partes.append(malla_terreno(n.terreno, n.color_terreno))
-        self.malla = np.concatenate(partes)
+        self._mallas_estaticas()
         self.barriles = [Barril(c) for c in n.cajas if c.dinamica and c.idx_fis >= 0]
         self.barril_idx = {b.caja.idx_fis: b for b in self.barriles}
         self.part = Particulas()
@@ -1885,15 +1883,26 @@ class Partida(ModoGuerra):
             luz_pos=luz_pos, luz_color=luz_col, nluces=nl, cajas=cajas,
             opacas=np.concatenate(opacas) if opacas else None, transparentes=self.part.datos(True), vm=vm))
 
+    def _mallas_estaticas(self):
+        """Malla horneada del nivel + grupos instanciados (utileria detallada y vegetacion menuda)."""
+        n = self.nivel
+        estaticas = [c for c in n.cajas if not c.dinamica and c.grupo is None]
+        inst = _render.INSTANCING
+        partes = [malla_cajas(estaticas, con_mallas=not inst)]
+        if n.terreno is not None:
+            partes.append(malla_terreno(n.terreno, n.color_terreno))
+        self.malla = np.concatenate(partes)
+        self.instancias = []
+        if inst:
+            from .vegetacion import sembrar
+            self.instancias = instancias_cajas(estaticas) + sembrar(n)
+
     def _reconstruir_mundo(self):
         """Rehace fisica, navegacion y malla despues de quitar cajas del nivel."""
         n = self.nivel
         self.fis = Fisica(n.cajas, n.terreno, n.limites, n.suelo_color)
         self.nav = Navegacion(self.fis, n.limites, n.celda_nav)
-        partes = [malla_cajas([c for c in n.cajas if not c.dinamica and c.grupo is None])]
-        if n.terreno is not None:
-            partes.append(malla_terreno(n.terreno, n.color_terreno))
-        self.malla = np.concatenate(partes)
+        self._mallas_estaticas()
         self.barriles = [Barril(c) for c in n.cajas if c.dinamica and c.idx_fis >= 0]
         self.barril_idx = {b.caja.idx_fis: b for b in self.barriles}
 

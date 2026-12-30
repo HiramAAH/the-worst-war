@@ -19,7 +19,7 @@ NOMBRES_MODO = {"conquista": "Conquista", "escaramuza": "Escaramuza", "zombies":
                 "apocalipsis": "Apocalipsis"}
 # ajustes del menu que se recuerdan por perfil
 CLAVES_AJUSTES = ("modo", "militares", "narcos", "dificultad", "rol", "tickets", "veh_mil", "veh_nar", "arsenal",
-                  "arma", "densidad", "dif_ap", "cabezones", "nivel", "terror", "graficos")
+                  "arma", "densidad", "dif_ap", "cabezones", "nivel", "terror", "graficos", "pbr", "relieve", "instancing")
 
 
 def _base():
