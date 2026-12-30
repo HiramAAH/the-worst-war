@@ -2,7 +2,7 @@
  "version": 1,
  "nombre": "aasdasd",
  "creado": "2026-12-30 15:59",
- "ultimo": "2026-12-30 16:32",
+ "ultimo": "2026-12-30 17:15",
  "campana": {
   "desbloqueada": 0,
   "completadas": {},
@@ -10,14 +10,14 @@
   "alebrijes": []
  },
  "stats": {
-  "tiempo": 599.9200000000102,
-  "partidas": 5,
+  "tiempo": 610.1820000000102,
+  "partidas": 6,
   "victorias": 0,
   "derrotas": 1,
-  "abandonos": 4,
+  "abandonos": 5,
   "abatidos": 44,
   "muertes": 3,
-  "disparos": 447,
+  "disparos": 450,
   "impactos": 292,
   "desmembrados": 252,
   "reanimados": 8,
@@ -47,6 +47,12 @@
     "victorias": 0,
     "abatidos": 6,
     "tiempo": 66.71799999999956
+   },
+   "escaramuza": {
+    "partidas": 1,
+    "victorias": 0,
+    "abatidos": 0,
+    "tiempo": 10.262000000000004
    }
   },
   "zombies": {
@@ -69,6 +75,14 @@
    "calaveritas_max": 5
   },
   "historial": [
+   [
+    "2026-12-30 17:15",
+    "escaramuza",
+    "Emboscada en la ciudad",
+    "abandonada",
+    0,
+    10
+   ],
    [
     "2026-12-30 16:32",
     "apocalipsis",
@@ -121,7 +135,7 @@
   "veh_mil": 2,
   "veh_nar": 3,
   "arsenal": "estandar",
-  "arma": "",
+  "arma": "escopeta",
   "densidad": 0,
   "dif_ap": 0,
   "cabezones": false,
@@ -137,7 +151,17 @@
   "ssr": true,
   "particulas": true,
   "bloom": true,
-  "armeria": {}
+  "armeria": {
+   "escopeta": {
+    "boca": "estrangulador",
+    "canon": "largo",
+    "mira": "holografica",
+    "lateral": "laser",
+    "culata": "plegable",
+    "cargador": "ampliado"
+   }
+  },
+  "rivales": 39
  },
  "apocalipsis": null
 }
