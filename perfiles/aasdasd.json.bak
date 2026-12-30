@@ -2,7 +2,7 @@
  "version": 1,
  "nombre": "aasdasd",
  "creado": "2026-12-30 15:59",
- "ultimo": "2026-12-30 16:32",
+ "ultimo": "2026-12-30 17:15",
  "campana": {
   "desbloqueada": 0,
   "completadas": {},
@@ -112,7 +112,7 @@
   ]
  },
  "ajustes": {
-  "modo": "apocalipsis",
+  "modo": "escaramuza",
   "militares": 1,
   "narcos": 20,
   "dificultad": 0,
@@ -121,11 +121,11 @@
   "veh_mil": 2,
   "veh_nar": 3,
   "arsenal": "estandar",
-  "arma": "",
+  "arma": "escopeta",
   "densidad": 0,
   "dif_ap": 0,
   "cabezones": false,
-  "nivel": 0,
+  "nivel": 2,
   "terror": false,
   "graficos": "detallado",
   "pbr": true,
@@ -137,7 +137,17 @@
   "ssr": true,
   "particulas": true,
   "bloom": true,
-  "armeria": {}
+  "armeria": {
+   "escopeta": {
+    "boca": "estrangulador",
+    "canon": "largo",
+    "mira": "holografica",
+    "lateral": "laser",
+    "culata": "plegable",
+    "cargador": "ampliado"
+   }
+  },
+  "rivales": 39
  },
  "apocalipsis": null
 }
