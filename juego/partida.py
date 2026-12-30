@@ -1881,7 +1881,7 @@ class Partida(ModoGuerra):
             niebla_dens=n.niebla_dens, sol_dir=n.sol_dir, sol_color=n.sol_color, ambiente=n.ambiente,
             linterna=1.0 if (self.linterna and not orbita and self.jugador.vivo) else 0.0,
             luz_pos=luz_pos, luz_color=luz_col, nluces=nl, cajas=cajas,
-            opacas=np.concatenate(opacas) if opacas else None, transparentes=self.part.datos(True), vm=vm))
+            opacas=np.concatenate(opacas) if opacas else None, transparentes=self.part.datos(True), brillo=self.part.datos_brillo(), vm=vm))
 
     def _mallas_estaticas(self):
         """Malla horneada del nivel + grupos instanciados (utileria detallada y vegetacion menuda)."""

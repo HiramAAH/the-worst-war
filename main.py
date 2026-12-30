@@ -6,7 +6,7 @@ import sys
 
 import pygame
 
-from juego import mallas, perfiles
+from juego import efectos, mallas, perfiles
 from juego import render as render_mod
 from juego.audio import Audio
 from juego.config import ALTO, ANCHO, FPS_MAX
@@ -22,7 +22,49 @@ from juego.render import Renderizador
 from juego.hud import FILAS_MENU, MODOS, ROLES_MENU, TICKETS
 from juego.roles import ARMAS_JUGADOR, CLAVES_ARSENAL
 
-ESTADOS_MENU = ("menu", "briefing", "perfiles", "nuevo_perfil", "estadisticas", "confirmar")
+ESTADOS_MENU = ("menu", "briefing", "perfiles", "nuevo_perfil", "estadisticas", "confirmar", "graficos")
+
+# Interruptores de graficos: (clave cfg, atajo, nombre, descripcion, (aviso si, aviso no), recargar escena)
+OPCIONES_GRAFICAS = [
+    ("graficos", "F5", "Modelos detallados", "Armas, personajes, autos y escenario modelados por código",
+     ("GRÁFICOS: DETALLADO", "GRÁFICOS: CLÁSICO (cajas)"), True),
+    ("pbr", "F6", "Materiales PBR", "Metal, rugosidad y brillos físicos en cada superficie",
+     ("ILUMINACIÓN: PBR (materiales)", "ILUMINACIÓN: SIMPLE"), False),
+    ("relieve", "F7", "Normal maps", "Relieve fino en paredes, suelo, ropa y metal",
+     ("RELIEVE: NORMAL MAPS", "RELIEVE: PLANO"), False),
+    ("instancing", "F8", "Instancing", "Escenario y vegetación dibujados por instancias (con viento)",
+     ("INSTANCING: SÍ (escenario + vegetación)", "INSTANCING: NO (malla horneada)"), True),
+    ("nubes_vol", "F9", "Nubes volumétricas", "Nubes 3D con volumen, luz del sol y sombra propia",
+     ("NUBES: VOLUMÉTRICAS", "NUBES: PLANAS"), False),
+    ("csm", "F10", "Sombras en cascada", "Shadow maps en 4 cascadas con penumbra suave (PCSS)",
+     ("SOMBRAS: CASCADAS (CSM + PCSS)", "SOMBRAS: CLÁSICAS"), False),
+    ("gi", "F11", "Iluminación global", "Luz rebotada entre superficies y oclusión del cielo",
+     ("ILUMINACIÓN GLOBAL: SÍ (rebote + cielo)", "ILUMINACIÓN GLOBAL: NO (ambiente fijo)"), False),
+    ("ssr", "F12", "Reflejos (SSR)", "Reflejos en pantalla sobre metal, vidrio y charcos",
+     ("REFLEJOS EN PANTALLA (SSR): SÍ", "REFLEJOS: SOLO CIELO"), False),
+    ("particulas", "", "Partículas HD", "Humo iluminado, fuego con brillo, chispas, lluvia, polvo y luciérnagas",
+     ("PARTÍCULAS: HD", "PARTÍCULAS: CUBOS"), False),
+    ("bloom", "", "Bloom físico", "Resplandor HDR en 6 niveles (sol, fuego, faros) con suciedad de lente",
+     ("BLOOM: FÍSICO", "BLOOM: CLÁSICO"), False),
+]
+ATAJOS_GRAFICOS = {getattr(pygame, "K_" + o[1]): o[0] for o in OPCIONES_GRAFICAS if o[1]}
+
+
+def grafico_activo(cfg, clave):
+    if clave == "graficos":
+        return cfg.get("graficos", "detallado") == "detallado"
+    return bool(cfg.get(clave, True))
+
+
+def aplicar_grafico(clave, v):
+    """Pone el interruptor en los modulos de render."""
+    if clave == "graficos":
+        mallas.ACTIVO = v
+    elif clave == "particulas":
+        efectos.HD = render_mod.PARTICULAS = v
+    else:
+        setattr(render_mod, {"pbr": "PBR", "relieve": "RELIEVE", "instancing": "INSTANCING", "nubes_vol": "NUBES_VOL",
+                             "csm": "CSM", "gi": "GI", "ssr": "SSR", "bloom": "BLOOM"}[clave], v)
 AUTOGUARDADO = 180.0     # segundos reales entre autoguardados del apocalipsis
 
 MAX_MILITARES = 48
@@ -87,13 +129,10 @@ class App:
         c["cabezones"] = bool(aj.get("cabezones", False))
         c["terror"] = bool(aj.get("terror", False))
         c["graficos"] = "clasico" if aj.get("graficos") == "clasico" else "detallado"
-        mallas.ACTIVO = c["graficos"] == "detallado"
-        c["pbr"] = bool(aj.get("pbr", True))
-        render_mod.PBR = c["pbr"]
-        c["relieve"] = bool(aj.get("relieve", True))
-        render_mod.RELIEVE = c["relieve"]
-        c["instancing"] = bool(aj.get("instancing", True))
-        render_mod.INSTANCING = c["instancing"]
+        for o in OPCIONES_GRAFICAS:
+            if o[0] != "graficos":
+                c[o[0]] = bool(aj.get(o[0], True))
+            aplicar_grafico(o[0], grafico_activo(c, o[0]))
         c["progreso"] = cargar_progreso()
         c["dif_campana"] = c["progreso"].get("dificultad", 1)
         c["mision"] = min(c["progreso"]["desbloqueada"], len(MISIONES) - 1)
@@ -139,6 +178,34 @@ class App:
 
     def avisar(self, texto, t=2.5):
         self.aviso, self.t_aviso = texto, t
+
+    def alternar_grafico(self, clave):
+        o = next(o for o in OPCIONES_GRAFICAS if o[0] == clave)
+        v = not grafico_activo(self.cfg, clave)
+        self.cfg[clave] = ("detallado" if v else "clasico") if clave == "graficos" else v
+        aplicar_grafico(clave, v)
+        perfiles.guardar_ajustes(self.cfg)
+        if self.estado != "graficos":      # en la pantalla de graficos el interruptor ya lo muestra
+            self.avisar(o[4][0] if v else o[4][1])
+        if o[5]:
+            self._preparar_menu()
+
+    def _evento_graficos(self, ev):
+        k = ev.key
+        n = len(OPCIONES_GRAFICAS)
+        if k in (pygame.K_ESCAPE, pygame.K_F1, pygame.K_BACKSPACE):
+            self.estado = "menu"
+        elif k in (pygame.K_UP, pygame.K_w):
+            self.sel_grafico = (self.sel_grafico - 1) % n
+        elif k in (pygame.K_DOWN, pygame.K_s):
+            self.sel_grafico = (self.sel_grafico + 1) % n
+        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE, pygame.K_LEFT, pygame.K_RIGHT,
+                   pygame.K_a, pygame.K_d):
+            self.alternar_grafico(OPCIONES_GRAFICAS[self.sel_grafico][0])
+        elif k in ATAJOS_GRAFICOS:
+            self.alternar_grafico(ATAJOS_GRAFICOS[k])
+            self.sel_grafico = next(i for i, o in enumerate(OPCIONES_GRAFICAS) if o[0] == ATAJOS_GRAFICOS[k])
+        return True
 
     def guardar_apocalipsis(self, nota=True):
         pt = self.partida
@@ -351,6 +418,8 @@ class App:
             return True
         if ev.type == pygame.KEYDOWN and self.estado in ("perfiles", "nuevo_perfil", "estadisticas", "confirmar"):
             return self._evento_perfiles(ev)
+        if ev.type == pygame.KEYDOWN and self.estado == "graficos":
+            return self._evento_graficos(ev)
         if ev.type == pygame.KEYDOWN:
             k = ev.key
             if self.estado == "menu":
@@ -364,33 +433,12 @@ class App:
                     self.avisar("MODO TERROR ACTIVADO" if self.cfg["terror"] else "Modo terror desactivado")
                     self._preparar_menu()
                     return True
-                if k == pygame.K_F5:
-                    det = self.cfg.get("graficos", "detallado") != "detallado"
-                    self.cfg["graficos"] = "detallado" if det else "clasico"
-                    mallas.ACTIVO = det
-                    perfiles.guardar_ajustes(self.cfg)
-                    self.avisar("GRÁFICOS: DETALLADO" if det else "GRÁFICOS: CLÁSICO (cajas)")
-                    self._preparar_menu()
+                if k == pygame.K_F1:
+                    self.sel_grafico = getattr(self, "sel_grafico", 0)
+                    self.estado = "graficos"
                     return True
-                if k == pygame.K_F6:
-                    self.cfg["pbr"] = not self.cfg.get("pbr", True)
-                    render_mod.PBR = self.cfg["pbr"]
-                    perfiles.guardar_ajustes(self.cfg)
-                    self.avisar("ILUMINACIÓN: PBR (materiales)" if self.cfg["pbr"] else "ILUMINACIÓN: SIMPLE")
-                    return True
-                if k == pygame.K_F7:
-                    self.cfg["relieve"] = not self.cfg.get("relieve", True)
-                    render_mod.RELIEVE = self.cfg["relieve"]
-                    perfiles.guardar_ajustes(self.cfg)
-                    self.avisar("RELIEVE: NORMAL MAPS" if self.cfg["relieve"] else "RELIEVE: PLANO")
-                    return True
-                if k == pygame.K_F8:
-                    self.cfg["instancing"] = not self.cfg.get("instancing", True)
-                    render_mod.INSTANCING = self.cfg["instancing"]
-                    perfiles.guardar_ajustes(self.cfg)
-                    self.avisar("INSTANCING: SÍ (escenario + vegetación)" if self.cfg["instancing"]
-                                else "INSTANCING: NO (malla horneada)")
-                    self._preparar_menu()
+                if k in ATAJOS_GRAFICOS:
+                    self.alternar_grafico(ATAJOS_GRAFICOS[k])
                     return True
                 if k == pygame.K_F3 and perfiles.ACTUAL:
                     self.abrir_estadisticas(perfiles.ACTUAL, "menu")
@@ -630,6 +678,9 @@ class App:
             self.hud.briefing(pt.m, pt.idx, self.cfg["dif_campana"], pt.tiempo)
         elif menu:
             self.hud.menu(self.cfg, self.fila, pt.tiempo)
+            if self.estado == "graficos":
+                self.hud.graficos([(o[1], o[2], o[3], grafico_activo(self.cfg, o[0])) for o in OPCIONES_GRAFICAS],
+                                  self.sel_grafico)
         else:
             self.hud.partida(pt, self.tab and self.estado == "jugando")
             if self.estado == "pausa":

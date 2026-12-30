@@ -871,19 +871,42 @@ class Hud:
             a = 0.75 + 0.25 * math.sin(tiempo * 2.2)
             self.texto("MODO TERROR", 22, (W - 24, 56), (int(200 * a), 30, 25), "topright", True)
         nombre = cfg.get("perfil_nombre") or ""
-        graf = "Detallado" if cfg.get("graficos", "detallado") == "detallado" else "Clásico"
-        luz = "PBR" if cfg.get("pbr", True) else "Simple"
-        luz += " · F7 relieve: " + ("Sí" if cfg.get("relieve", True) else "No")
-        luz += " · F8 instancing: " + ("Sí" if cfg.get("instancing", True) else "No")
-        self.panel((0, H - 30, 1150, 30), 200)
+        graf = "F1 gráficos"
+        self.panel((0, H - 30, W, 30), 200)
         if nombre:
             self.texto("PERFIL", 13, (40, H - 23), (150, 150, 145))
             self.texto(nombre, 16, (100, H - 25), AMARILLO, negrita=True)
-            self.texto("F2 perfiles · F3 estadísticas · F4 terror · F5 gráficos: " + graf + " · F6 luz: " + luz, 13,
-                       (1135, H - 23), GRIS, "topright")
+            self.texto(graf + " · F2 perfiles · F3 estadísticas · F4 modo terror", 13, (W - 16, H - 23), GRIS, "topright")
         else:
-            self.texto("SIN PERFIL: no se guardará · F2 perfil · F4 terror · F5 gráficos: " + graf + " · F6 luz: " + luz,
-                       13, (40, H - 23), ROJO)
+            self.texto("SIN PERFIL · " + graf + " · F2 perfil · F4 modo terror", 13, (40, H - 23), ROJO)
+
+    def graficos(self, opciones, sel):
+        """Pantalla de interruptores graficos: opciones = [(atajo, nombre, descripcion, activo)]."""
+        W, H = self.w, self.h
+        self.panel((0, 0, W, H), 110)
+        alto = 128 + len(opciones) * 50 + 60
+        x0, y0 = W / 2 - 380, max(20, H / 2 - alto / 2)
+        self.panel((x0, y0, 760, alto), 215)
+        self.texto("GRÁFICOS", 30, (W / 2, y0 + 20), BLANCO, "midtop", True)
+        n_on = sum(1 for o in opciones if o[3])
+        self.texto(f"{n_on}/{len(opciones)} capas activas · se guardan en tu perfil", 14, (W / 2, y0 + 62), GRIS,
+                   "midtop")
+        for i, (atajo, nombre, desc, on) in enumerate(opciones):
+            y = y0 + 100 + i * 50
+            act = i == sel
+            if act:
+                self.panel((x0 + 16, y - 4, 728, 46), 150)
+                pygame.draw.rect(self.sup, (230, 70, 55), (x0 + 16, y - 4, 4, 46))
+            self.texto(atajo, 13, (x0 + 34, y + 4), (140, 140, 135))
+            self.texto(nombre, 19, (x0 + 80, y), AMARILLO if act else BLANCO, negrita=act)
+            self.texto(desc, 13, (x0 + 80, y + 23), (170, 170, 163))
+            col = (95, 200, 110) if on else (150, 150, 145)
+            r = pygame.Rect(0, 0, 70, 26)
+            r.midright = (x0 + 730, y + 19)
+            pygame.draw.rect(self.sup, (30, 34, 30) if on else (40, 40, 40), r, border_radius=13)
+            pygame.draw.rect(self.sup, col, r, 2, border_radius=13)
+            self.texto("SÍ" if on else "NO", 15, r.center, col, "center", True)
+        self.texto("↑↓ elegir  ·  ENTER / ←→ cambiar  ·  Esc volver", 15, (W / 2, y0 + alto - 38), GRIS, "midtop")
 
     def _menu(self, cfg, fila, tiempo):
         self.limpiar()

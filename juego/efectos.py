@@ -8,11 +8,12 @@ from .mat import S, T, alinear, Rx, Ry
 RNG = np.random.default_rng()
 
 OPACA, TRANSPARENTE, SANGRE = 0, 1, 2
+HD = True   # Particulas: sprites suaves iluminados + brillo aditivo / cubos de siempre (lo cambia el menu)
 
 
 class Particulas:
     CAMPOS = ("pos", "vel", "esc", "col", "emis", "vida", "vida_max", "grav", "crece", "arrastre",
-              "modo", "suelo")
+              "modo", "suelo", "semilla")
 
     def __init__(self, cap=11000):
         self.cap = cap
@@ -29,6 +30,7 @@ class Particulas:
         self.arrastre = np.zeros(cap, "f4")
         self.modo = np.zeros(cap, "i4")
         self.suelo = np.zeros(cap, "f4")
+        self.semilla = np.zeros(cap, "f4")      # forma y giro propios de cada sprite
 
     def emitir(self, pos, n, vel=(0, 0, 0), disp=1.0, tam=(0.05, 0.1), color=(1, 1, 1), alfa=1.0,
                vida=(0.5, 1.0), grav=0.0, emis=0.0, crece=0.0, arrastre=0.0, modo=OPACA,
@@ -53,6 +55,7 @@ class Particulas:
         self.arrastre[a:b] = arrastre
         self.modo[a:b] = modo
         self.suelo[a:b] = suelo
+        self.semilla[a:b] = RNG.random(n)
         self.n = b
 
     def actualizar(self, dt):
@@ -85,12 +88,42 @@ class Particulas:
             self.n = k
         return caidas
 
+    def _sprites(self, m, alfa_vida):
+        """Formato de sprite (16 por particula): pos, esc, color, emis, vel, semilla, vida restante (1 -> 0)."""
+        n = self.n
+        k = int(m.sum())
+        if k == 0:
+            return None
+        r = np.clip(self.vida[:n][m] / self.vida_max[:n][m], 0, 1)
+        out = np.empty((k, 16), "f4")
+        out[:, 0:3] = self.pos[:n][m]
+        out[:, 3:6] = self.esc[:n][m]
+        out[:, 6:10] = self.col[:n][m]
+        if alfa_vida:
+            out[:, 9] *= np.minimum(r * 1.5, 1) * np.minimum((1 - r) * 10, 1)
+        out[:, 10] = self.emis[:n][m]
+        out[:, 11:14] = self.vel[:n][m]
+        out[:, 14] = self.semilla[:n][m]
+        out[:, 15] = r
+        return out
+
+    def datos_brillo(self):
+        """Fuego, fogonazos y chispas como luz aditiva (solo con particulas HD)."""
+        n = self.n
+        if n == 0 or not HD:
+            return None
+        return self._sprites((self.modo[:n] != TRANSPARENTE) & (self.emis[:n] > 0.5), False)
+
     def datos(self, transparentes):
         n = self.n
         if n == 0:
             return None
         modo = self.modo[:n]
+        if HD and transparentes:
+            return self._sprites(modo == TRANSPARENTE, True)
         m = (modo == TRANSPARENTE) if transparentes else (modo != TRANSPARENTE)
+        if HD:
+            m &= self.emis[:n] <= 0.5
         k = int(m.sum())
         if k == 0:
             return None

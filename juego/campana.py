@@ -1637,6 +1637,8 @@ class PartidaCampana(Partida):
     # ============================================================ escena
     def escena(self, ancho, alto, orbita=False):
         e = super().escena(ancho, alto, orbita)
+        if self.m.get("hora") == "tormenta":
+            e["mojado"] = 1.0                      # piso mojado y charcos (los reflejos SSR los aprovechan)
         Ms, Cs = [], []
         global _HELI, _AVION
         if _HELI is None:
