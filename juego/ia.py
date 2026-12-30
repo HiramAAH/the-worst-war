@@ -161,6 +161,9 @@ def actualizar(b, pt, dt):
         ia.ruta = []
         return
 
+    if ia.rol == "royale" and pt.zona_urgente(b, dt):
+        _atasco(b, dt)
+        return
     obj = ia.objetivo
     if obj is not None and not obj.activo:
         ia.objetivo = obj = None
@@ -174,7 +177,7 @@ def actualizar(b, pt, dt):
         return
     if en_combate:
         _combatir(b, pt, dt, obj)
-    elif ia.ult_pos is not None and ia.t_sin_ver < 20:
+    elif ia.ult_pos is not None and ia.t_sin_ver < 20 and (ia.rol != "royale" or pt.br_cazar(b)):
         _buscar(b, pt, dt)
     else:
         ia.ult_pos = None
@@ -463,6 +466,9 @@ def _cuidarse(b, pt):
 
 def _ocioso(b, pt, dt):
     ia = b.ia
+    if ia.rol == "royale":
+        pt.ia_royale(b, dt)
+        return
     if b.equipo == MILITARES:
         r = pt.rendido_cercano(b, 18)
         if r is not None:

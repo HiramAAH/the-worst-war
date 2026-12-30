@@ -18,6 +18,7 @@ from juego.zombies import PartidaZombies
 from juego.campana import PartidaCampana, cargar_progreso, guardar_progreso
 from juego.campana_datos import MISIONES
 from juego.apocalipsis import PartidaApocalipsis, DENSIDADES, DIFICULTADES_AP
+from juego.battle_royale import MAPAS_ROYALE, RIVALES, PartidaRoyale
 from juego.render import Renderizador
 from juego.hud import FILAS_MENU, MODOS, ROLES_MENU, TICKETS
 from juego.roles import ARMAS_JUGADOR, CLAVES_ARSENAL
@@ -81,7 +82,7 @@ class App:
         self.fila = 0
         self.cfg = dict(nivel=0, militares=16, narcos=20, dificultad=1, rol="fusilero", modo="conquista", tickets=0,
                         veh_mil=2, veh_nar=3, arsenal="estandar", arma="", nombre_nivel="", desc_nivel="",
-                        mision=0, dif_campana=1, densidad=1, dif_ap=1)
+                        mision=0, dif_campana=1, densidad=1, dif_ap=1, rivales=39)
         self.estado = "menu"
         self.tab = False
         self.partida = None
@@ -118,6 +119,8 @@ class App:
                           ("nivel", 0, 99)):
             if isinstance(aj.get(k), int):
                 c[k] = max(lo, min(hi, aj[k]))
+        if aj.get("rivales") in RIVALES:
+            c["rivales"] = aj["rivales"]
         if aj.get("tickets") in TICKETS:
             c["tickets"] = aj["tickets"]
         if aj.get("rol") in ROLES_MENU:
@@ -335,6 +338,9 @@ class App:
             return dict(militares=1, narcos=0, dificultad=1, rol="fusilero", modo="apocalipsis", tickets=0,
                         veh_mil=0, veh_nar=0, arsenal="estandar", arma="", densidad=c["densidad"],
                         dif_ap=c["dif_ap"])
+        if c["modo"] == "royale":
+            return dict(militares=1, narcos=c["rivales"], dificultad=c["dificultad"], rol="fusilero", modo="royale",
+                        tickets=0, veh_mil=0, veh_nar=0, arsenal="estandar", arma="", rivales=c["rivales"])
         if c["modo"] == "campana":
             return dict(militares=None, narcos=None, dificultad=1, rol="fusilero", modo="campana", tickets=0,
                         veh_mil=None, veh_nar=None, arsenal="estandar", arma="", mision=c["mision"],
@@ -347,6 +353,8 @@ class App:
         if self.cfg["modo"] == "apocalipsis":
             from juego.apocalipsis import fabrica_apocalipsis
             return [fabrica_apocalipsis]
+        if self.cfg["modo"] == "royale":
+            return MAPAS_ROYALE
         return MAPAS_ZOMBIES if self.cfg["modo"] == "zombies" else NIVELES
 
     def cambiar(self, paso):
@@ -359,6 +367,14 @@ class App:
                 c["densidad"] = (c["densidad"] + (1 if paso > 0 else -1)) % len(DENSIDADES)
             elif nombre == "Dificultad":
                 c["dif_ap"] = (c["dif_ap"] + (1 if paso > 0 else -1)) % len(DIFICULTADES_AP)
+            self.audio.reproducir("vacio", None, 0.4)
+            return
+        if c["modo"] == "royale" and nombre not in ("Modo", "Escenario"):
+            if nombre == "Narcos":
+                i = RIVALES.index(c["rivales"]) if c["rivales"] in RIVALES else 0
+                c["rivales"] = RIVALES[(i + (1 if paso > 0 else -1)) % len(RIVALES)]
+            elif nombre == "Dificultad":
+                c["dificultad"] = (c["dificultad"] + (1 if paso > 0 else -1)) % 3
             self.audio.reproducir("vacio", None, 0.4)
             return
         if c["modo"] == "campana" and nombre not in ("Modo",):
@@ -385,8 +401,8 @@ class App:
             claves = [m[0] for m in MODOS]
             antes = c["modo"]
             c["modo"] = claves[(claves.index(c["modo"]) + 1) % len(claves)]
-            cambia_lista = (antes in ("zombies", "campana", "apocalipsis")) or \
-                (c["modo"] in ("zombies", "campana", "apocalipsis"))
+            especiales = ("zombies", "campana", "apocalipsis", "royale")
+            cambia_lista = antes in especiales or c["modo"] in especiales
             if c["modo"] == "campana":
                 self.preparar(c["mision"])
             else:
@@ -440,9 +456,14 @@ class App:
             clase = PartidaApocalipsis
             i = 0
             self.sel = 0
+        if self.cfg["modo"] == "royale":
+            clase = PartidaRoyale
+            i = i % len(lista)
+            self.sel = i
+            self.cfg["nivel"] = i
         if reiniciar_cuentas and self.cfg["modo"] == "zombies":
             self.cfg["militares"] = 1
-        elif reiniciar_cuentas and self.cfg["modo"] != "apocalipsis":
+        elif reiniciar_cuentas and self.cfg["modo"] not in ("apocalipsis", "royale"):
             nivel = lista[i]()
             if self.cfg["modo"] == "conquista":
                 self.cfg["militares"], self.cfg["narcos"] = 16, 20
@@ -556,7 +577,7 @@ class App:
                     if self.cfg["modo"] == "campana":
                         while self.fila not in (0, 1, 9):
                             self.fila = (self.fila + d) % len(FILAS_MENU)
-                    elif self.cfg["modo"] == "apocalipsis":
+                    elif self.cfg["modo"] in ("apocalipsis", "royale"):
                         while self.fila not in (0, 1, 3, 9):
                             self.fila = (self.fila + d) % len(FILAS_MENU)
                 elif k in (pygame.K_LEFT, pygame.K_a):

@@ -25,6 +25,13 @@ CONTROLES = [
     ("E (cerca)", "subir / bajar de vehículo"), ("F (en vehículo)", "cambiar asiento"),
     ("Tab", "marcador y mapa"), ("Esc", "pausa"),
 ]
+CONTROLES_BR = [
+    ("WASD", "mover / planear"), ("Espacio / E", "saltar del avión"), ("Espacio", "abrir paracaídas"),
+    ("Ratón", "apuntar / clic disparar"), ("Clic der.", "apuntar con mira"), ("Shift", "correr"),
+    ("C / Ctrl", "agacharse"), ("1-3 / rueda", "armas"), ("R", "recargar"), ("E", "tomar del suelo"),
+    ("H", "botiquín"), ("B", "vendarte"), ("G", "granada"), ("E (cerca)", "subir / bajar de vehículo"),
+    ("V", "1ª / 3ª persona"), ("L", "linterna"), ("Tab", "jugadores y mapa"), ("Esc", "pausa"),
+]
 
 CONTROLES_AP = [
     ("WASD", "mover"), ("Shift", "correr"), ("C / Ctrl", "agacharse (sigilo)"), ("Clic izq.", "golpear / disparar"),
@@ -37,7 +44,7 @@ CONTROLES_AP = [
 FILAS_MENU = ["Escenario", "Modo", "Militares", "Narcos", "Tickets", "Vehículos militares", "Vehículos narcos",
               "Arsenal", "Tu arma", "Dificultad", "Tu rol"]
 MODOS = [("conquista", "Conquista"), ("escaramuza", "Escaramuza"), ("zombies", "Zombis"), ("campana", "Campaña"),
-         ("apocalipsis", "Apocalipsis")]
+         ("apocalipsis", "Apocalipsis"), ("royale", "Battle royale")]
 
 # contorno simplificado de Mexico (longitud, latitud) para el mapa de la campana
 MEXICO = [(-117.1, 32.5), (-114.7, 32.7), (-111.0, 31.3), (-108.2, 31.3), (-108.2, 31.8), (-106.5, 31.8),
@@ -134,7 +141,10 @@ class Hud:
         self.texto(sello, 18, (W - 20, 44), ancla="topright")
         self.texto(n.gps, 14, (W - 20, 68), GRIS, "topright")
 
-        if pt.modo == "apocalipsis":
+        if pt.modo == "royale":
+            self.texto("ÚLTIMO EN PIE", 20, (20, 18), negrita=True)
+            self.texto(n.nombre.upper(), 14, (20, 43), GRIS)
+        elif pt.modo == "apocalipsis":
             self.texto("SOBREVIVIENTE", 20, (20, 18), negrita=True)
             self.texto(n.nombre.upper(), 14, (20, 43), GRIS)
         elif pt.modo == "campana":
@@ -156,6 +166,8 @@ class Hud:
             self._zombies(pt, j)
         elif pt.modo == "apocalipsis":
             self._apocalipsis(pt, j)
+        elif pt.modo == "royale":
+            self._royale(pt, j)
         elif pt.modo == "campana":
             self._campana(pt, j)
         else:
@@ -164,7 +176,7 @@ class Hud:
             self.texto(f"NARCOS {nar}/{tn}{extra}", 16, (20, 88), COLOR_EQUIPO[NARCOS])
         if pt.conq.activo:
             self._barra_conquista(pt, j)
-        if pt.estado != "despliegue":
+        if pt.estado != "despliegue" and getattr(j, "br", "") != "avion":
             self.mapa(pt, (W - 190, 92, 170, 170), jugador=j)
 
         # registro de bajas
@@ -180,7 +192,7 @@ class Hud:
                     x = r.right
             y += 20
 
-        if j.vivo and pt.estado == "jugando":
+        if j.vivo and pt.estado == "jugando" and getattr(j, "br", "") != "avion":
             if j.derribado:
                 self._derribado(pt, j)
             else:
@@ -199,11 +211,55 @@ class Hud:
         if pt.estado == "caido":
             if pt.t_estado > 1.0:
                 self.texto("SEÑAL PERDIDA", 44, (W / 2, H / 2 - 20), ROJO, "center", True)
-                self.texto("esperando despliegue..." if pt.conq.activo else "buscando la siguiente cámara de la unidad...", 18, (W / 2, H / 2 + 25), GRIS, "center")
+                sub = "esperando despliegue..." if pt.conq.activo else "buscando la siguiente cámara de la unidad..."
+                if pt.modo == "royale":
+                    sub = f"puesto #{pt.puesto or '?'} de {pt.total_br}"
+                self.texto(sub, 18, (W / 2, H / 2 + 25), GRIS, "center")
         if pt.estado == "despliegue":
             self._despliegue(pt)
         if tab:
             self.marcador(pt)
+
+    # ------------------------------------------------------------- battle royale
+    def _royale(self, pt, j):
+        W, H = self.w, self.h
+        vivos = pt.vivos()
+        self.texto(f"VIVOS {vivos}", 22, (20, 66), BLANCO, negrita=True)
+        self.texto(f"BAJAS {getattr(j, 'br_bajas', 0)}", 16, (150, 70), AMARILLO)
+        z = pt.zona
+        t = max(0, int(z["t"]))
+        if z["estado"] == "espera":
+            txt, col = f"FASE {z['fase'] + 1} · LA ZONA SE CIERRA EN {t // 60}:{t % 60:02d}", GRIS
+        elif z["estado"] == "cierre":
+            txt, col = f"FASE {z['fase'] + 1} · ZONA CERRÁNDOSE {t // 60}:{t % 60:02d}", (120, 170, 255)
+        else:
+            txt, col = "ZONA FINAL", (120, 170, 255)
+        self.texto(txt, 15, (20, 96), col)
+        if pt.fuera_zona > 0 and j.vivo:
+            # vineta azul y aviso
+            borde = getattr(self, "_vineta_zona", None)
+            if borde is None or borde.get_size() != (W, H):
+                borde = pygame.Surface((W, H), pygame.SRCALPHA)
+                for i in range(40):
+                    alfa = int(120 * (1 - i / 40) ** 2)
+                    pygame.draw.rect(borde, (40, 90, 255, alfa), (i * 4, i * 4, W - i * 8, H - i * 8), 4)
+                self._vineta_zona = borde
+            self.sup.blit(borde, (0, 0))
+            if int(pt.tiempo * 3) % 2 == 0:
+                d = math.hypot(j.x - z["cx"], j.z - z["cz"]) - z["r"]
+                self.texto(f"FUERA DE LA ZONA · −{z['dps']:.0f}/s · {int(d)} m", 24, (W / 2, 120),
+                           (120, 170, 255), "center", True)
+        if getattr(j, "br", "") == "avion" and pt.estado == "jugando":
+            self.mapa(pt, (20, 130, 420, 420), jugador=j)
+            self.texto("Elige dónde caer: la línea amarilla es la ruta del avión", 15, (230, 560), BLANCO, "midtop")
+            quedan = sum(1 for s in pt.pasajeros if not s.es_jugador)
+            self.texto(f"{quedan} rivales siguen a bordo", 14, (230, 582), GRIS, "midtop")
+        elif getattr(j, "br", "") == "caida":
+            alt = j.y - pt.fis.altura(j.x, j.z)
+            self.texto(f"ALTURA {int(alt)} m", 22, (W / 2, H - 200), BLANCO, "center", True)
+        nb = getattr(pt, "notas_br", None)
+        if nb:
+            self.texto(nb[0], 17, (W / 2, H / 2 + 100), (150, 220, 130), "center", True)
 
     # ------------------------------------------------------------- apocalipsis
     def _barra_ap(self, x, y, w, val, col, etq):
@@ -587,6 +643,23 @@ class Hud:
             return int(ox + mw - (px - xmin) * k), int(oy + mh - (pz - zmin) * k)
 
         grande = w > 300
+        zona = getattr(pt, "zona", None)
+        if zona is not None and pt.modo == "royale":
+            self.sup.set_clip(pygame.Rect(int(ox), int(oy), int(mw), int(mh)))
+            sig = (zona["cx1"], zona["cz1"], zona["r1"])
+            if zona["estado"] != "final" and sig[2] > 0:
+                pygame.draw.circle(self.sup, (235, 235, 228), a_pant(sig[0], sig[1]), max(2, int(sig[2] * k)), 1)
+            r = max(2, int(zona["r"] * k))
+            if r < 4000:
+                pygame.draw.circle(self.sup, (80, 150, 255), a_pant(zona["cx"], zona["cz"]), r, 2)
+            av = pt.avion
+            if av is not None:
+                p0 = a_pant(av["x0"], av["z0"])
+                p1 = a_pant(av["x0"] + av["dx"] * av["largo"], av["z0"] + av["dz"] * av["largo"])
+                pygame.draw.line(self.sup, (240, 205, 90), p0, p1, 1)
+                c = a_pant(av["x"], av["z"])
+                pygame.draw.circle(self.sup, (240, 205, 90), c, 5)
+            self.sup.set_clip(None)
         for p in pt.conq.puntos:
             c = a_pant(p.x, p.z)
             r = max(4, int(p.radio * k))
@@ -810,7 +883,11 @@ class Hud:
                 self.texto("HEMORRAGIA [B]", 14, (236, H - 60), ROJO, negrita=True)
         self.texto(f"VENDAS {j.vendas}", 14, (236, H - 40), GRIS)
         orden = "AVANZAR" if pt.orden == "avanzar" else "SEGUIRME"
-        if pt.modo != "apocalipsis":
+        if pt.modo == "royale":
+            eq = [x for x, si in (("CHALECO", j.chaleco), ("CASCO", j.casco)) if si]
+            eq.append(f"BOTIQUINES {j.botiquines} [H]")
+            self.texto("  ·  ".join(eq), 15, (20, H - 38), GRIS)
+        elif pt.modo != "apocalipsis":
             self.texto(f"ESCUADRA: {orden} [Q]", 15, (20, H - 38), GRIS)
         if j.clase == "comandante":
             t = pt.t_mortero[j.equipo]
@@ -850,13 +927,39 @@ class Hud:
         else:
             col = ROJO if a.cargador <= a.tipo.cargador * 0.2 else BLANCO
             self.texto(f"{a.cargador} / {a.reserva}", 28, (W - 20, H - 46), col, "bottomright", True)
-        if pt.modo != "apocalipsis":
+        if pt.modo == "royale":
+            from .battle_royale import detalle_arma
+            det = detalle_arma(a.tipo)
+            if det:
+                self.texto(det, 13, (W - 20, H - 128), (175, 175, 168), "bottomright")
+            self.texto(f"FRAG {j.frag} [G]", 15, (W - 20, H - 22), GRIS, "bottomright")
+        elif pt.modo != "apocalipsis":
             self.texto(f"FRAG {j.frag} [G]   GAS {j.gas} [T]", 15, (W - 20, H - 22), GRIS, "bottomright")
         x = W - 20
         for i in range(len(j.armas) - 1, -1, -1):
             sel = i == j.idx_arma
             r = self.texto(str(i + 1), 15, (x, H - 104), AMARILLO if sel else (130, 130, 125), "bottomright", sel)
             x = r.left - 10
+
+    def _marcador_royale(self, pt):
+        W, H = self.w, self.h
+        self.panel((W // 2 - 420, 70, 840, 580), 190)
+        self.texto(f"ÚLTIMO EN PIE · {pt.vivos()} DE {pt.total_br} SIGUEN VIVOS", 24, (W / 2, 84), BLANCO,
+                   "midtop", True)
+        self.mapa(pt, (W / 2 - 410, 130, 400, 400), jugador=pt.jugador)
+        todos = list(pt.militares) + list(pt.narcos)
+        orden = sorted(todos, key=lambda s: (not s.vivo, -getattr(s, "br_bajas", 0), not s.es_jugador))
+        x = W / 2 + 20
+        self.texto(f"{'JUGADOR':<18}{'BAJAS':>6}   ESTADO", 14, (x, 130), GRIS)
+        for i, s in enumerate(orden[:20]):
+            est = ("en el avión" if getattr(s, "br", "") == "avion" else "vivo") if s.vivo \
+                else f"#{getattr(s, 'br_puesto', '?')}"
+            col = AMARILLO if s.es_jugador else (BLANCO if s.vivo else (130, 130, 125))
+            self.texto(f"{s.nombre[:17]:<18}{getattr(s, 'br_bajas', 0):>6}   {est}", 14, (x, 154 + i * 22), col)
+        st = pt.stats
+        prec = 100 * st["impactos"] / st["disparos"] if st["disparos"] else 0
+        self.texto(f"Tus bajas {getattr(pt.jugador, 'br_bajas', 0)}  ·  precisión {prec:.0f}%  ·  "
+                   f"objetos en el suelo {len(pt.botin)}", 15, (W / 2, 620), GRIS, "center")
 
     def marcador(self, pt):
         W, H = self.w, self.h
@@ -869,6 +972,9 @@ class Hud:
                 self.texto(f"{s.nombre[:19]:<20}{getattr(s, 'puntos', 0):>8}{getattr(s, 'bajas_z', 0):>8}   {est}",
                            16, (W / 2 - 330, 208 + i * 26), AMARILLO if s.es_jugador else BLANCO)
             self.texto(f"Zombis eliminados {pt.kills_total}", 15, (W / 2, 400), GRIS, "center")
+            return
+        if pt.modo == "royale":
+            self._marcador_royale(pt)
             return
         self.panel((W // 2 - 400, 90, 800, 520), 185)
         self.texto("MARCADOR", 26, (W / 2, 104), BLANCO, "midtop", True)
@@ -1047,6 +1153,8 @@ class Hud:
             sub = "Conquista: captura puntos, refuerzos por tickets, vehículos."
         elif zomb:
             sub = "Zombis: rondas infinitas, puntos, puertas, caja misteriosa, ventajas y easter eggs."
+        elif cfg["modo"] == "royale":
+            sub = "Battle royale: todos contra todos, salto desde el avión, botín y una zona que se cierra."
         else:
             sub = "Escaramuza: una vida por soldado; si caes, tomas la cámara del siguiente."
         self.texto(sub, 14, (42, 86), GRIS)
@@ -1067,7 +1175,16 @@ class Hud:
             DIFICULTADES[cfg["dificultad"]],
             NOMBRES_ROL[cfg["rol"]] if not zomb else "—",
         ]
+        royale = cfg["modo"] == "royale"
+        if royale:
+            valores = [valores[0], valores[1], "Tú", f"{cfg.get('rivales', 39)} bots", "—", "En el mapa", "6 fases",
+                       "Botín del suelo", "Pistola al aterrizar", DIFICULTADES[cfg["dificultad"]], "—"]
         etiquetas = list(FILAS_MENU)
+        if royale:
+            etiquetas[2] = "Jugadores"
+            etiquetas[3] = "Rivales"
+            etiquetas[5] = "Vehículos"
+            etiquetas[6] = "Zona"
         if zomb:
             etiquetas[2] = "Jugadores"
             etiquetas[3] = "Zombis"
@@ -1087,17 +1204,23 @@ class Hud:
                        (48, y + 20), (175, 175, 168))
             self.texto("E: comprar / usar · mantén E: reparar ventanas · Q: cuchillazo", 14, (48, y + 40),
                        (175, 175, 168))
+        elif royale:
+            self.texto("Salta del avión, saquea armas con accesorios y equipo, y quédate dentro de la zona.", 14,
+                       (48, y + 20), (175, 175, 168))
+            self.texto("E: tomar del suelo · H: botiquín · Tab: jugadores y mapa", 14, (48, y + 40), (175, 175, 168))
         else:
             self.texto(f"Arsenal: {arsenal[2]}", 14, (48, y + 20), (175, 175, 168))
             self.texto(DESC_ROL[cfg["rol"]], 14, (48, y + 40), (175, 175, 168))
         if int(tiempo * 2) % 2 == 0:
-            self.texto("ENTER para sobrevivir" if zomb else "ENTER para desplegar", 22, (48, y + 70), AMARILLO,
+            self.texto("ENTER para sobrevivir" if zomb else ("ENTER para abordar el avión" if royale
+                                                            else "ENTER para desplegar"), 22, (48, y + 70), AMARILLO,
                        negrita=True)
         self.texto("↑↓ elegir fila · ←→ cambiar (Shift: de 5 en 5) · Esc salir", 14, (48, y + 102), GRIS)
         # controles a la derecha
-        n = len(CONTROLES)
+        lista = CONTROLES_BR if royale else CONTROLES
+        n = len(lista)
         self.panel((W - 400, H - 30 - n * 17 - 14, 380, n * 17 + 24), 140)
-        for i, (k, d) in enumerate(CONTROLES):
+        for i, (k, d) in enumerate(lista):
             self.texto(f"{k:<16}{d}", 13, (W - 388, H - 30 - n * 17 + i * 17), (190, 190, 182))
         if int(tiempo * 1.5) % 2 == 0:
             pygame.draw.circle(self.sup, (220, 30, 30), (W - 70, 31), 7)
@@ -1176,7 +1299,7 @@ class Hud:
         else:
             self.texto("Esc  continuar   ·   R  reiniciar   ·   M  menú principal", 18, (W / 2, H / 2 - 60), GRIS,
                        "center")
-        lista = CONTROLES_AP if modo == "apocalipsis" else CONTROLES
+        lista = CONTROLES_AP if modo == "apocalipsis" else (CONTROLES_BR if modo == "royale" else CONTROLES)
         for i, (k, d) in enumerate(lista):
             col = W / 2 - 360 if i < 10 else W / 2 + 20
             self.texto(f"{k:<16}{d}", 15, (col, H / 2 - 20 + (i % 10) * 24), (200, 200, 192))
@@ -1205,6 +1328,30 @@ class Hud:
                 self.texto(a, 20, (W / 2 - 220, 280 + i * 34), GRIS)
                 self.texto(b, 20, (W / 2 + 220, 280 + i * 34), BLANCO, "topright", True)
             self.texto("ENTER  nueva partida   ·   Esc  menú", 20, (W / 2, H - 70), AMARILLO, "center")
+            return
+        if pt.modo == "royale":
+            gano = pt.estado == "victoria"
+            if gano:
+                self.texto("¡ÚLTIMO EN PIE!", 60, (W / 2, 150), (240, 205, 90), "center", True)
+                self.texto("Nadie más quedó de pie. La zona es tuya.", 22, (W / 2, 215), BLANCO, "center")
+            else:
+                self.texto("ELIMINADO", 60, (W / 2, 150), ROJO, "center", True)
+                quien = f" · te eliminó {pt.asesino}" if pt.asesino else ""
+                self.texto(f"Puesto #{pt.puesto or '?'} de {pt.total_br}{quien}", 22, (W / 2, 215), BLANCO, "center")
+            st = pt.stats
+            m, s = divmod(int(pt.t_partida), 60)
+            prec = 100 * st["impactos"] / st["disparos"] if st["disparos"] else 0
+            filas = [("Puesto", f"#{pt.puesto or '?'} de {pt.total_br}"), ("Duración", f"{m:02d}:{s:02d}"),
+                     ("Tus bajas", str(getattr(pt.jugador, "br_bajas", 0))), ("Precisión", f"{prec:.0f}%"),
+                     ("Fase de la zona alcanzada", str(pt.zona["fase"] + 1)),
+                     ("Arma final", pt.jugador.arma.tipo.nombre if pt.jugador.vivo else "—")]
+            top = sorted(list(pt.militares) + list(pt.narcos), key=lambda x: -getattr(x, "br_bajas", 0))[:1]
+            if top and getattr(top[0], "br_bajas", 0):
+                filas.append(("Más bajas", f"{top[0].nombre} ({top[0].br_bajas})"))
+            for i, (k, v) in enumerate(filas):
+                self.texto(k, 20, (W / 2 - 240, 280 + i * 34), GRIS)
+                self.texto(v, 20, (W / 2 + 240, 280 + i * 34), BLANCO, "topright", True)
+            self.texto("ENTER  jugar de nuevo   ·   Esc  menú principal", 20, (W / 2, H - 80), AMARILLO, "center")
             return
         if pt.modo == "zombies":
             rondas = max(0, pt.ronda - 1)

@@ -16,10 +16,10 @@ MAX_HISTORIAL = 12
 VERSION = 1
 
 NOMBRES_MODO = {"conquista": "Conquista", "escaramuza": "Escaramuza", "zombies": "Zombis", "campana": "Campaña",
-                "apocalipsis": "Apocalipsis"}
+                "apocalipsis": "Apocalipsis", "royale": "Battle royale"}
 # ajustes del menu que se recuerdan por perfil
 CLAVES_AJUSTES = ("modo", "militares", "narcos", "dificultad", "rol", "tickets", "veh_mil", "veh_nar", "arsenal",
-                  "arma", "densidad", "dif_ap", "cabezones", "nivel", "terror", "graficos", "pbr", "relieve", "instancing", "nubes_vol", "csm", "gi", "ssr", "particulas", "bloom", "armeria")
+                  "arma", "densidad", "dif_ap", "cabezones", "nivel", "terror", "graficos", "pbr", "relieve", "instancing", "nubes_vol", "csm", "gi", "ssr", "particulas", "bloom", "armeria", "rivales")
 
 
 def _base():
@@ -384,11 +384,19 @@ def registrar(pt, final=True):
                 a["rescates"] += 1
             elif res == "derrota":
                 a["muertes"] += 1
+        if m == "royale" and getattr(pt, "puesto", None):
+            r = s.setdefault("royale", dict(mejor_puesto=0, top5=0))
+            if not r["mejor_puesto"] or pt.puesto < r["mejor_puesto"]:
+                r["mejor_puesto"] = pt.puesto
+            if pt.puesto <= 5:
+                r["top5"] += 1
         nombre = pt.nivel.nombre
         if m == "campana":
             nombre = f"{pt.idx + 1}. {pt.m['titulo']}"
         if m == "zombies":
             det = f"ronda {max(0, getattr(pt, 'ronda', 1) - 1)}"
+        elif m == "royale":
+            det = f"puesto #{pt.puesto} de {pt.total_br}" if getattr(pt, "puesto", None) else "abandonada"
         elif m == "apocalipsis":
             h = max(0.0, (pt.reloj - pt.nivel.hora[0] * 3600 - pt.nivel.hora[1] * 60) / 3600.0)
             det = f"{int(h) // 24}d {int(h) % 24}h"

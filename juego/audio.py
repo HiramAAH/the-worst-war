@@ -376,6 +376,17 @@ class Audio:
         self._agregar("terror_susurro", _reverb(sus, 1.8, 0.6, 3000), 0.28)
         self._agregar("venda", _banda(_ruido(len(t)), 1500, 6000) * (0.5 + 0.5 * np.sin(2 * np.pi * 9 * t)) ** 2
                       * np.exp(-t / 0.4), 0.35)
+        # battle royale: avion (bucle), paracaidas y aviso de zona
+        t = _t(4.0)
+        fase = 2 * np.pi * np.cumsum(58 + 1.5 * np.sin(2 * np.pi * 0.25 * t)) / SR
+        avion = (np.sin(fase) * 0.45 + np.sin(fase * 2.01) * 0.3 + np.sin(fase * 4.03) * 0.12
+                 + _banda(_ruido(len(t)), 120, 1100) * 0.5)
+        self._agregar("avion", _paso_bajo(avion, 1400) * 0.9, 0.6)
+        t = _t(0.7)
+        self._agregar("paracaidas", _banda(_ruido(len(t)), 250, 2600) * np.exp(-t / 0.12)
+                      * np.minimum(t / 0.01, 1) * (0.6 + 0.4 * np.sin(2 * np.pi * 23 * t)), 0.8)
+        self._agregar("zona", _reverb(np.concatenate([_tono((660, 990), 0.35, 0.15), _tono((523, 784), 0.6, 0.25)]),
+                                      0.8, 0.3), 0.45)
 
     # ----------------------------------------------------------------- uso
     def oyente(self, pos, derecha):
