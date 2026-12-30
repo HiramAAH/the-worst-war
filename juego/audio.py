@@ -227,10 +227,20 @@ class Audio:
             "revolver": (110, 0.9, 0.35, 1.2, 2600, 0.5),
             "antimaterial": (55, 1.2, 0.8, 2.0, 1600, 1.1),
             "mg": (85, 1.0, 0.5, 1.5, 2200, 0.65),
+            "batalla": (75, 1.05, 0.5, 1.5, 2300, 0.7),
+            "pdw": (175, 0.55, 0.18, 0.7, 3800, 0.3),
         }
         for nombre, p in armas.items():
             for _ in range(2):
                 self._agregar(nombre, _disparo(*p))
+        # silenciados: golpe sordo y el chasquido del mecanismo, casi sin cola
+        for nombre, p, vol in (("sup_fusil", (150, 0.12, 0.06, 0.6, 900, 0.22), 0.42),
+                               ("sup_pistola", (190, 0.1, 0.05, 0.5, 1100, 0.18), 0.36)):
+            for _ in range(2):
+                x = _disparo(*p)
+                c = _click(0.01, 2500)
+                x[:len(c)] += c * 0.5 * np.max(np.abs(x))
+                self._agregar(nombre, x, vol)
         self._agregar("explosion", _explosion())
         for _ in range(3):
             t = _t(0.12)

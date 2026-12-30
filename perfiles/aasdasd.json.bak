@@ -1,0 +1,143 @@
+{
+ "version": 1,
+ "nombre": "aasdasd",
+ "creado": "2026-12-30 15:59",
+ "ultimo": "2026-12-30 16:32",
+ "campana": {
+  "desbloqueada": 0,
+  "completadas": {},
+  "dificultad": 1,
+  "alebrijes": []
+ },
+ "stats": {
+  "tiempo": 599.9200000000102,
+  "partidas": 5,
+  "victorias": 0,
+  "derrotas": 1,
+  "abandonos": 4,
+  "abatidos": 44,
+  "muertes": 3,
+  "disparos": 447,
+  "impactos": 292,
+  "desmembrados": 252,
+  "reanimados": 8,
+  "arrestados": 3,
+  "rendidos": 0,
+  "modos": {
+   "conquista": {
+    "partidas": 1,
+    "victorias": 0,
+    "abatidos": 7,
+    "tiempo": 218.58000000001545
+   },
+   "zombies": {
+    "partidas": 2,
+    "victorias": 0,
+    "abatidos": 31,
+    "tiempo": 287.405999999995
+   },
+   "campana": {
+    "partidas": 1,
+    "victorias": 0,
+    "abatidos": 0,
+    "tiempo": 27.21600000000013
+   },
+   "apocalipsis": {
+    "partidas": 1,
+    "victorias": 0,
+    "abatidos": 6,
+    "tiempo": 66.71799999999956
+   }
+  },
+  "zombies": {
+   "mejor_ronda": 3,
+   "mejor_mapa": "Cine Esplendor",
+   "eliminados": 31,
+   "eggs": 0
+  },
+  "campana": {
+   "misiones_jugadas": 1,
+   "misiones_ganadas": 0
+  },
+  "apocalipsis": {
+   "partidas": 1,
+   "mejor_horas": 23.43,
+   "rescates": 0,
+   "muertes": 1,
+   "zombis": 6,
+   "registrados": 0,
+   "calaveritas_max": 5
+  },
+  "historial": [
+   [
+    "2026-12-30 16:32",
+    "apocalipsis",
+    "San Judas del Valle",
+    "muerto · 0d 23h",
+    0,
+    19
+   ],
+   [
+    "2026-12-30 16:12",
+    "campana",
+    "1. Adiós, San Isidro",
+    "abandonada",
+    0,
+    27
+   ],
+   [
+    "2026-12-30 16:12",
+    "zombies",
+    "Cine Esplendor",
+    "abandonada · ronda 0",
+    0,
+    3
+   ],
+   [
+    "2026-12-30 16:11",
+    "zombies",
+    "Cine Esplendor",
+    "abandonada · ronda 3",
+    31,
+    283
+   ],
+   [
+    "2026-12-30 16:05",
+    "conquista",
+    "Pueblo fronterizo",
+    "abandonada",
+    7,
+    218
+   ]
+  ]
+ },
+ "ajustes": {
+  "modo": "apocalipsis",
+  "militares": 1,
+  "narcos": 20,
+  "dificultad": 0,
+  "rol": "fusilero",
+  "tickets": 0,
+  "veh_mil": 2,
+  "veh_nar": 3,
+  "arsenal": "estandar",
+  "arma": "",
+  "densidad": 0,
+  "dif_ap": 0,
+  "cabezones": false,
+  "nivel": 0,
+  "terror": false,
+  "graficos": "detallado",
+  "pbr": true,
+  "relieve": true,
+  "instancing": true,
+  "nubes_vol": true,
+  "csm": true,
+  "gi": true,
+  "ssr": true,
+  "particulas": true,
+  "bloom": true,
+  "armeria": {}
+ },
+ "apocalipsis": null
+}

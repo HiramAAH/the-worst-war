@@ -23,29 +23,61 @@ class TipoArma:
     vel_proyectil: float = 0.0
     grav_proyectil: float = 9.8
     herramienta: str = ""        # "" | "botiquin" | "radio"
+    # armeria (ver armeria.py): los accesorios cambian estos valores
+    ergonomia: float = 50.0      # 0..100: rapidez al apuntar
+    peso: float = 3.5            # kg: mas peso, mas lento al moverse
+    modelo: str = ""             # malla con accesorios ("" = la de fabrica)
+    silenciado: bool = False
+    visor: bool = False          # mira de aumento: al apuntar se ve por el visor (sin el arma)
+    reticula: str = ""           # "" (hierro) | punto | holo | prisma | combate | telescopio
+    cadera: float = 1.0          # dispersion sin apuntar (laser < 1)
+    linterna: float = 1.0        # potencia de la linterna
+    bipode: bool = False
+    laser: bool = False
 
 
 ARMAS = {
     "rifle": TipoArma("rifle", "Rifle de asalto", 34, 0.085, True, 30, 150, 0.010, 0.020, 2.3,
-                      sonido="rifle"),
+                      sonido="rifle", ergonomia=55, peso=3.4),
     "subfusil": TipoArma("subfusil", "Subfusil", 24, 0.062, True, 32, 160, 0.017, 0.013, 1.9,
-                         alcance=150, zoom=62, sonido="subfusil", ruido=45),
+                         alcance=150, zoom=62, sonido="subfusil", ruido=45, ergonomia=72, peso=2.6),
     "escopeta": TipoArma("escopeta", "Escopeta", 16, 0.8, False, 7, 35, 0.055, 0.075, 3.0,
-                         perdigones=9, alcance=60, zoom=66, sonido="escopeta", ruido=55),
+                         perdigones=9, alcance=60, zoom=66, sonido="escopeta", ruido=55, ergonomia=48, peso=3.6),
     "tirador": TipoArma("tirador", "Rifle de tirador", 82, 0.33, False, 10, 50, 0.002, 0.05, 2.8,
-                        alcance=400, zoom=24, sonido="tirador", ruido=90),
+                        alcance=400, zoom=24, sonido="tirador", ruido=90, ergonomia=35, peso=5.0,
+                        visor=True, reticula="telescopio", bipode=True),
     "pistola": TipoArma("pistola", "Pistola", 30, 0.14, False, 15, 60, 0.014, 0.03, 1.5,
-                        alcance=120, zoom=66, sonido="pistola", ruido=40),
+                        alcance=120, zoom=66, sonido="pistola", ruido=40, ergonomia=90, peso=0.8),
     "cuerno": TipoArma("cuerno", "Cuerno de chivo", 36, 0.1, True, 30, 150, 0.016, 0.026, 2.5,
-                       sonido="cuerno"),
+                       sonido="cuerno", ergonomia=45, peso=3.9),
     "ametralladora": TipoArma("ametralladora", "Ametralladora ligera", 33, 0.075, True, 100, 300, 0.02, 0.016, 5.5,
-                              sonido="ametralladora", ruido=75),
+                              sonido="ametralladora", ruido=75, ergonomia=25, peso=7.5, bipode=True),
     "carabina": TipoArma("carabina", "Carabina con mira", 31, 0.08, True, 30, 150, 0.009, 0.016, 2.1,
-                         zoom=48, sonido="carabina", ruido=55),
+                         zoom=48, sonido="carabina", ruido=55, ergonomia=62, peso=3.0, reticula="punto"),
     "revolver": TipoArma("revolver", "Revólver .357", 58, 0.38, False, 6, 36, 0.012, 0.07, 2.6,
-                         alcance=120, zoom=64, sonido="revolver", ruido=50),
+                         alcance=120, zoom=64, sonido="revolver", ruido=50, ergonomia=80, peso=1.2),
     "antimaterial": TipoArma("antimaterial", "Rifle antimaterial .50", 260, 1.1, False, 5, 20, 0.001, 0.12, 4.0,
-                             alcance=700, zoom=16, sonido="antimaterial", ruido=140),
+                             alcance=700, zoom=16, sonido="antimaterial", ruido=140, ergonomia=15, peso=13.0,
+                             visor=True, reticula="telescopio", bipode=True),
+    # --- armas nuevas (armeria)
+    "batalla": TipoArma("batalla", "Rifle de batalla R-7", 47, 0.11, True, 20, 120, 0.009, 0.034, 2.6,
+                        alcance=320, sonido="batalla", ruido=75, ergonomia=40, peso=4.4),
+    "bullpup": TipoArma("bullpup", "Fusil bullpup Toro", 32, 0.072, True, 30, 150, 0.009, 0.018, 2.6,
+                        sonido="carabina", ruido=58, ergonomia=58, peso=3.3),
+    "pdw": TipoArma("pdw", "PDW Avispa", 21, 0.052, True, 50, 200, 0.015, 0.009, 2.2, alcance=160, zoom=50,
+                    sonido="pdw", ruido=45, ergonomia=75, peso=2.4, reticula="holo"),
+    "dmr": TipoArma("dmr", "Rifle de precisión DM-10", 60, 0.2, False, 15, 75, 0.004, 0.045, 2.6, alcance=450,
+                    zoom=30, sonido="tirador", ruido=85, ergonomia=38, peso=4.6, visor=True, reticula="combate",
+                    bipode=True),
+    "escopeta_auto": TipoArma("escopeta_auto", "Escopeta Trueno", 14, 0.24, False, 8, 40, 0.05,
+                              0.06, 2.6, perdigones=8, alcance=60, zoom=48, sonido="escopeta", ruido=55,
+                              ergonomia=45, peso=3.8, reticula="punto"),
+    "pistola_auto": TipoArma("pistola_auto", "Pistola automática Ráfaga", 22, 0.05, True, 20, 100, 0.02, 0.02,
+                             1.7, alcance=100, zoom=66, sonido="pistola", ruido=42, ergonomia=85, peso=1.1),
+    "cuerno_corto": TipoArma("cuerno_corto", "Cuerno corto", 34, 0.088, True, 30, 150, 0.019, 0.027, 2.4,
+                             alcance=200, sonido="cuerno", ruido=62, ergonomia=55, peso=3.2),
+    "pistola_pesada": TipoArma("pistola_pesada", "Pistola .50 Matador", 62, 0.32, False, 7, 42, 0.013, 0.085,
+                               1.9, alcance=130, zoom=64, sonido="revolver", ruido=60, ergonomia=70, peso=2.0),
     "mg": TipoArma("mg", "Ametralladora montada", 40, 0.07, True, 200, 99999, 0.016, 0.008, 4.0,
                    alcance=400, zoom=50, sonido="mg", ruido=95),
     "lanzagranadas": TipoArma("lanzagranadas", "Lanzagranadas 40mm", 0, 0.6, False, 1, 10, 0.012, 0.07, 1.7,

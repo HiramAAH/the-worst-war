@@ -5,7 +5,7 @@ import random
 import numpy as np
 import pygame
 
-from . import ia
+from . import armeria, ia
 from .config import (COLOR_EQUIPO, FOV_BASE, FOV_VM, MILITARES, NARCOS, SENSIBILIDAD)
 from .efectos import (TRANSPARENTE, SANGRE, Calcomanias, Granada, NubeGas, Particulas, Proyectil,
                       Trazadoras)
@@ -72,6 +72,7 @@ class Partida(ModoGuerra):
                    arsenal="estandar", arma="", veh_mil=None, veh_nar=None)
         cfg.update(config or {})
         self.config = cfg
+        armeria.BOTS = cfg["modo"] in armeria.MODOS       # accesorios: solo escaramuza, conquista y campana
         self.dificultad = DIFICULTADES[cfg["dificultad"]][1]
         self.nivel = n = fabrica_nivel()
         self.audio = audio
@@ -89,6 +90,7 @@ class Partida(ModoGuerra):
         self.proyectiles, self.morteros, self.fuegos_temp = [], [], []
         self.ruidos, self.feed, self.subs = [], [], []
         self.lente = []
+        self.vitrina = None      # armeria: (modelo, centro_z, centro_y, largo) del arma que se muestra en el menu
         self.soldados, self.militares, self.narcos = [], [], []
         self.moral = {MILITARES: 1.0, NARCOS: 1.0}
         self.t_mortero = {MILITARES: 0.0, NARCOS: 0.0}
@@ -96,6 +98,8 @@ class Partida(ModoGuerra):
         self._crear_soldados()
         self.jugador = self.militares[0]
         self.jugador.es_jugador = True
+        if armeria.BOTS and cfg["modo"] != "campana":
+            armeria.equipar_jugador(self.jugador)
         _personaje.CABEZONES[0] = bool(cfg.get("cabezones", False))
         self._iniciar_guerra()
         secretos.poner_pinatas(self)
@@ -421,15 +425,18 @@ class Partida(ModoGuerra):
         sigma = max(0.0, tipo.dispersion + extra)
         for k in range(tipo.perdigones):
             self._bala(s, ojo, boca, perturbar(dd, sigma), tipo, traza=k < 3)
-        self.part.emitir(boca + dd * 0.05, 4, vel=dd * 2, disp=0.6, tam=(0.03, 0.07), color=(1, 0.8, 0.35),
-                         vida=(0.03, 0.06), emis=1.0)
+        if not tipo.silenciado:
+            self.part.emitir(boca + dd * 0.05, 4, vel=dd * 2, disp=0.6, tam=(0.03, 0.07), color=(1, 0.8, 0.35),
+                             vida=(0.03, 0.06), emis=1.0)
         self.part.emitir(boca, 2, vel=dd * 0.5 + (0, 0.3, 0), disp=0.2, tam=(0.08, 0.15), color=(0.5, 0.5, 0.5),
                          alfa=0.25, vida=(0.4, 0.8), modo=TRANSPARENTE, crece=1.5)
         rx, rz = s.derecha()
         self.part.emitir(boca - dd * 0.35, 1, vel=(rx * 2, 1.6, rz * 2), disp=0.5, tam=(0.015, 0.022),
                          color=(0.8, 0.62, 0.2), vida=(0.8, 1.2), grav=9.8, suelo=s.y + 0.01)
-        self.luces_temp.append([boca, 7.0, (1.6, 1.1, 0.5), 0.05, 0.05])
-        self.audio.reproducir(tipo.sonido, boca, vol=1.0 if s.es_jugador else 0.85, alcance=55)
+        if not tipo.silenciado:
+            self.luces_temp.append([boca, 7.0, (1.6, 1.1, 0.5), 0.05, 0.05])
+        self.audio.reproducir(tipo.sonido, boca, vol=1.0 if s.es_jugador else 0.85,
+                              alcance=22 if tipo.silenciado else 55)
         if random.random() < 0.3:
             self.audio.reproducir("casquillo", (s.x, s.y, s.z), vol=0.5, alcance=5)
         self.ruidos.append((s.x, s.z, tipo.ruido, s.equipo, self.tiempo, s))
@@ -571,7 +578,7 @@ class Partida(ModoGuerra):
             self.audio.reproducir("gore", v.pecho(), vol=0.9, alcance=16)
         # piernas arrancadas por armas pesadas o escopeta a quemarropa
         if zona == "piernas" and arma is not None and v.vivo and \
-                ((arma.clave == "escopeta" and dist < 6 and random.random() < 0.35)
+                ((arma.perdigones > 1 and dist < 6 and random.random() < 0.35)
                  or (arma.dano >= 45 and random.random() < 0.25)):
             lado = random.choice(("pierna_d", "pierna_i"))
             if lado not in v.perdidos:
@@ -932,9 +939,9 @@ class Partida(ModoGuerra):
         v.agachado = False
         # gore
         if zona == "cabeza" and arma is not None:
-            if arma.clave == "escopeta" and dist < 11:
+            if arma.perdigones > 1 and dist < 11:
                 self.reventar_cabeza(v, d)
-            elif arma.clave == "tirador":
+            elif arma.clave in ("tirador", "dmr"):
                 if random.random() < 0.55:
                     self.reventar_cabeza(v, d)
                 else:
@@ -944,7 +951,7 @@ class Partida(ModoGuerra):
             elif arma.dano >= 30 and random.random() < 0.2:
                 self.desprender(v, "cabeza", d * random.uniform(5, 8) + (0, 2.5, 0))
         elif zona == "torso" and arma is not None and not v.eviscerado and \
-                ((arma.clave == "escopeta" and dist < 8) or (arma.dano >= 45 and random.random() < 0.4)
+                ((arma.perdigones > 1 and dist < 8) or (arma.dano >= 45 and random.random() < 0.4)
                  or random.random() < 0.08):
             v.eviscerado = True
             self._visceras(v.pecho() + (0, -0.2, 0), d, random.randint(2, 4))
@@ -1024,6 +1031,8 @@ class Partida(ModoGuerra):
         nuevo = min(vivos, key=lambda m: (m.x - muerto.x) ** 2 + (m.z - muerto.z) ** 2)
         self.jugador.es_jugador = False
         nuevo.es_jugador = True
+        if armeria.BOTS and self.config["modo"] != "campana":
+            armeria.equipar_jugador(nuevo)
         nuevo.ia.ruta = []
         nuevo.agachado = False
         nuevo.accion = None
@@ -1407,11 +1416,13 @@ class Partida(ModoGuerra):
         mx, mz = fx * adel + rx * lat, fz * adel + rz * lat
         n = math.hypot(mx, mz)
         apuntando = e.der and j.t_cambio <= 0 and not j.arma.tipo.herramienta
-        self.ads += ((1.0 if apuntando else 0.0) - self.ads) * min(1.0, dt * 12)
+        ergo = j.arma.tipo.ergonomia
+        self.ads += ((1.0 if apuntando else 0.0) - self.ads) * min(1.0, dt * 12 * (0.55 + ergo / 100 * 0.9))
         correr = bool(t[pygame.K_LSHIFT]) and adel > 0 and not apuntando and not e.izq
         if correr:
             j.agachado = False
         vel = 5.4 if correr else (1.7 if j.agachado else (2.2 if self.ads > 0.5 else 3.4))
+        vel *= max(0.86, 1.0 - max(0.0, j.arma.tipo.peso - 3.5) * 0.02)       # armas pesadas
         self.paso(j, j.mover(self.fis, mx / n, mz / n, dt, vel) if n else j.mover(self.fis, 0, 0, dt, 0))
         j.corriendo = correr
 
@@ -1493,9 +1504,15 @@ class Partida(ModoGuerra):
                 tipo = arma.tipo
                 mov = min(math.hypot(j.vx, j.vz) / 3.4, 1.5)
                 f = (1 + 1.6 * mov) * (0.6 if j.agachado else 1.0) * (1 - 0.6 * self.ads)
-                extra = tipo.dispersion * (f - 1) + j.retroceso
+                apoyado = tipo.bipode and j.agachado and mov < 0.2
+                if apoyado:
+                    f *= 0.55
+                k_cad = 1.0 - (1.0 - tipo.cadera) * (1.0 - self.ads)       # laser: mejor sin apuntar
+                extra = (tipo.dispersion * f + j.retroceso) * k_cad - tipo.dispersion
                 self.disparar(j, self.direccion_apuntado(), extra)
                 kick = tipo.retroceso * random.uniform(0.75, 1.0) * (0.6 if j.agachado else 1.0) * (1 - 0.35 * self.ads)
+                if apoyado:
+                    kick *= 0.45
                 j.pitch = min(1.45, j.pitch + kick)
                 j.yaw += random.gauss(0, kick * 0.35)
                 j.retroceso = min(0.06, j.retroceso + tipo.retroceso * 0.18)
@@ -1862,26 +1879,78 @@ class Partida(ModoGuerra):
         if tm:
             Ms.append(np.stack(tm))
             Cs.append(np.array(tc, "f4"))
+        pl = self._punto_laser(orbita, ojo, frente)
+        if pl is not None:
+            Ms.append(pl[0])
+            Cs.append(pl[1])
         cajas = None
         if Ms:
             M = np.concatenate(Ms).astype("f4")
             cajas = np.concatenate([a_columnas(M), np.concatenate(Cs).astype("f4")], axis=1)
         opacas = [d for d in (self.calc.datos(), self.part.datos(False)) if d is not None]
         vm = vp_vm = None
-        visor = self.jugador.arma.tipo.clave in ("tirador", "antimaterial") and self.ads > 0.85
+        visor = self.jugador.arma.tipo.visor and self.ads > 0.85
         if (fp and self.estado == "jugando" and self.jugador.vivo and not self.jugador.derribado and not visor
                 and self.jugador.vehiculo is None):
             Mv, Cv = self.viewmodel(view)
             vm = np.concatenate([a_columnas(Mv.astype("f4")), Cv], axis=1)
             vp_vm = perspectiva(FOV_VM + (self.fov - FOV_BASE) * 0.3, ancho / alto, 0.02, 10.0) @ view
         luz_pos, luz_col, nl = self._luces(ojo)
+        if orbita and self.vitrina is not None:
+            vm, vp_vm, luz_pos, luz_col, nl = self._vitrina(view, ancho, alto)
         self.vp_ultimo = proj @ view
         return self._escena_terror(orbita, dict(
             vp=proj @ view, vp_vm=vp_vm, cam_pos=ojo, cam_dir=frente, cielo=n.cielo, niebla_color=n.cielo,
             niebla_dens=n.niebla_dens, sol_dir=n.sol_dir, sol_color=n.sol_color, ambiente=n.ambiente,
-            linterna=1.0 if (self.linterna and not orbita and self.jugador.vivo) else 0.0,
+            linterna=self.jugador.arma.tipo.linterna if (self.linterna and not orbita and self.jugador.vivo) else 0.0,
             luz_pos=luz_pos, luz_color=luz_col, nluces=nl, cajas=cajas,
             opacas=np.concatenate(opacas) if opacas else None, transparentes=self.part.datos(True), brillo=self.part.datos_brillo(), vm=vm))
+
+    def _vitrina(self, view, ancho, alto):
+        """Arma de la armeria flotando frente a la camara del menu, girando, con dos luces de estudio."""
+        from .modelos import empaquetar, piezas_arma
+        modelo, cz, cy, largo = self.vitrina
+        M, C = empaquetar(piezas_arma(modelo))
+        inv = np.linalg.inv(view.astype("f8")).astype("f4")
+        fov, asp = 16.0, ancho / alto
+        tg = math.tan(math.radians(fov / 2))
+        d = max(largo, 0.62) / (1.0 * tg * asp)          # ~la mitad del ancho (las cortas se ven cortas)
+        x, y = 0.275 * d * tg * asp, 0.31 * d * tg
+        # perfil izquierdo (donde van laser y linterna), boca a la izquierda, balanceandose
+        ang = -math.pi / 2 + 0.55 * math.sin(self.tiempo * 0.45)
+        G = inv @ T(x, y, -d) @ Rx(0.1 + 0.06 * math.sin(self.tiempo * 0.31)) @ Ry(ang) @ T(0, -cy, -cz)
+        Mv = G @ M
+        vm = np.concatenate([a_columnas(Mv.astype("f4")), C], axis=1)
+        vp_vm = perspectiva(fov, asp, 0.1, 60.0) @ view
+        pos = np.zeros((8, 4), "f4")
+        col = np.zeros((8, 3), "f4")
+        # luces de estudio detras de la camara (no se ven en pantalla)
+        for i, (off, c) in enumerate((((-0.5 * d, 0.7 * d, d * 1.15), (2.6, 2.5, 2.35)),
+                                     ((0.8 * d, -0.2 * d, d * 1.1), (0.8, 0.85, 1.05)))):
+            p = inv @ np.array((x + off[0], y + off[1], -d + off[2], 1.0), "f4")
+            pos[i] = (*p[:3], 4.0 * d)
+            col[i] = c
+        return vm, vp_vm, pos, col, 2
+
+    def _punto_laser(self, orbita, ojo, frente):
+        """Punto rojo del laser del arma del jugador donde apunta (mundo o soldados)."""
+        j = self.jugador
+        if (orbita or not j.arma.tipo.laser or not j.vivo or j.derribado or self.estado != "jugando"
+                or j.vehiculo is not None or (j.arma.tipo.visor and self.ads > 0.85)):
+            return None
+        t, normal, _ = self.fis.rayo(ojo, frente, 120.0)
+        for e in self.soldados:
+            if e is j or e.oculto:
+                continue
+            te = e.rayo(ojo, frente, t)
+            if te is not None and te < t:
+                t, normal = te, -frente
+        if normal is None or t >= 119.0:
+            return None
+        p = ojo + frente * (t - 0.02)
+        k = 0.03 + t * 0.0045
+        M = np.array(((k, 0, 0, p[0]), (0, k, 0, p[1]), (0, 0, k, p[2]), (0, 0, 0, 1)), "f4")[None]
+        return M, np.array([(1.0, 0.0, 0.0, 0.45)], "f4")
 
     def _mallas_estaticas(self):
         """Malla horneada del nivel + grupos instanciados (utileria detallada y vegetacion menuda)."""

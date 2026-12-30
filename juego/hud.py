@@ -736,21 +736,57 @@ class Hud:
 
     def _mira_optica(self, pt, j):
         W, H = self.w, self.h
-        clave = j.arma.tipo.clave
-        if clave in ("tirador", "antimaterial") and pt.ads > 0.85:
-            r = int(H * 0.43)
+        tipo = j.arma.tipo
+        if pt.ads <= 0.85 or tipo.herramienta:
+            return
+        cx, cy = W // 2, H // 2
+        ret = tipo.reticula
+        if tipo.visor:
+            r = int(H * {"prisma": 0.47, "combate": 0.45}.get(ret, 0.43))
             mascara = pygame.Surface((W, H), pygame.SRCALPHA)
             mascara.fill((0, 0, 0, 255))
-            pygame.draw.circle(mascara, (0, 0, 0, 0), (W // 2, H // 2), r)
+            pygame.draw.circle(mascara, (0, 0, 0, 0), (cx, cy), r)
+            # vineta interior del ocular
+            for k in range(6):
+                pygame.draw.circle(mascara, (0, 0, 0, 120 - k * 20), (cx, cy), r, 10 + k * 6)
             self.sup.blit(mascara, (0, 0))
-            pygame.draw.circle(self.sup, (10, 10, 10, 255), (W // 2, H // 2), r, 4)
-            pygame.draw.line(self.sup, (10, 10, 10, 230), (W // 2 - r, H // 2), (W // 2 + r, H // 2), 2)
-            pygame.draw.line(self.sup, (10, 10, 10, 230), (W // 2, H // 2 - r), (W // 2, H // 2 + r), 2)
-            for k in range(1, 5):
-                pygame.draw.line(self.sup, (10, 10, 10, 230), (W // 2 - 8, H // 2 + k * 22), (W // 2 + 8, H // 2 + k * 22), 2)
-        elif clave in ("rifle", "subfusil", "carabina", "ametralladora", "mg") and pt.ads > 0.85:
-            pygame.draw.circle(self.sup, (255, 40, 30, 120), (W // 2, H // 2), 5)
-            pygame.draw.circle(self.sup, (255, 70, 50, 255), (W // 2, H // 2), 2)
+            pygame.draw.circle(self.sup, (10, 10, 10, 255), (cx, cy), r, 4)
+            negro = (10, 10, 10, 230)
+            if ret == "prisma":
+                # chevron grabado con anillo
+                pygame.draw.lines(self.sup, negro, False, [(cx - 14, cy + 12), (cx, cy), (cx + 14, cy + 12)], 3)
+                pygame.draw.circle(self.sup, negro, (cx, cy + 4), 52, 2)
+                for k in (1, 2, 3):
+                    pygame.draw.line(self.sup, negro, (cx - 5, cy + 12 + k * 22), (cx + 5, cy + 12 + k * 22), 2)
+                pygame.draw.circle(self.sup, (255, 60, 40, 200), (cx, cy), 2)
+            elif ret == "combate":
+                pygame.draw.line(self.sup, negro, (cx - r, cy), (cx - 30, cy), 2)
+                pygame.draw.line(self.sup, negro, (cx + 30, cy), (cx + r, cy), 2)
+                pygame.draw.line(self.sup, negro, (cx, cy + 6), (cx, cy + r), 3)
+                for k in range(1, 6):
+                    w = 14 - k * 2
+                    pygame.draw.line(self.sup, negro, (cx - w, cy + k * 26), (cx + w, cy + k * 26), 2)
+                pygame.draw.polygon(self.sup, (255, 70, 40, 230), [(cx, cy), (cx - 6, cy + 9), (cx + 6, cy + 9)])
+            else:
+                pygame.draw.line(self.sup, negro, (cx - r, cy), (cx + r, cy), 2)
+                pygame.draw.line(self.sup, negro, (cx, cy - r), (cx, cy + r), 2)
+                pygame.draw.line(self.sup, negro, (cx - r, cy), (cx - r // 3, cy), 5)
+                pygame.draw.line(self.sup, negro, (cx + r // 3, cy), (cx + r, cy), 5)
+                pygame.draw.line(self.sup, negro, (cx, cy + r // 3), (cx, cy + r), 5)
+                for k in range(1, 5):
+                    pygame.draw.circle(self.sup, negro, (cx + k * 22, cy), 2)
+                    pygame.draw.circle(self.sup, negro, (cx - k * 22, cy), 2)
+                    pygame.draw.circle(self.sup, negro, (cx, cy + k * 22), 2)
+        elif ret == "holo":
+            pygame.draw.circle(self.sup, (255, 50, 40, 150), (cx, cy), 30, 2)
+            pygame.draw.circle(self.sup, (255, 70, 50, 255), (cx, cy), 2)
+            for a in (0, 1, 2, 3):
+                dx, dy = [(0, -1), (1, 0), (0, 1), (-1, 0)][a]
+                pygame.draw.line(self.sup, (255, 50, 40, 160), (cx + dx * 30, cy + dy * 30),
+                                 (cx + dx * 36, cy + dy * 36), 2)
+        elif ret == "punto" or tipo.clave == "mg":
+            pygame.draw.circle(self.sup, (255, 40, 30, 120), (cx, cy), 5)
+            pygame.draw.circle(self.sup, (255, 70, 50, 255), (cx, cy), 2)
 
     def _estado_jugador(self, pt, j):
         W, H = self.w, self.h
@@ -871,7 +907,7 @@ class Hud:
             a = 0.75 + 0.25 * math.sin(tiempo * 2.2)
             self.texto("MODO TERROR", 22, (W - 24, 56), (int(200 * a), 30, 25), "topright", True)
         nombre = cfg.get("perfil_nombre") or ""
-        graf = "F1 gráficos"
+        graf = "Tab armería · F1 gráficos"
         self.panel((0, H - 30, W, 30), 200)
         if nombre:
             self.texto("PERFIL", 13, (40, H - 23), (150, 150, 145))
@@ -879,6 +915,90 @@ class Hud:
             self.texto(graf + " · F2 perfiles · F3 estadísticas · F4 modo terror", 13, (W - 16, H - 23), GRIS, "topright")
         else:
             self.texto("SIN PERFIL · " + graf + " · F2 perfil · F4 modo terror", 13, (40, H - 23), ROJO)
+
+    def armeria(self, lista, sel, fila, datos, principal, tiempo):
+        """Armeria: lista de armas (izq.), vista 3D (arriba der., la dibuja el render), ranuras y estadisticas.
+
+        lista = [(clave, nombre, categoria, nueva)]; fila 0 = elegir arma, 1.. = ranuras."""
+        W, H = self.w, self.h
+        ROJO_UI = (230, 70, 55)
+        VERDE = (110, 210, 120)
+        # columna izquierda: armas
+        self.panel((0, 0, 340, H), 205)
+        self.texto("ARMERÍA", 34, (28, 20), ROJO_UI, negrita=True)
+        self.texto("Modifica tus armas: se guardan en tu perfil", 13, (30, 62), GRIS)
+        vis, y0, alto = 14, 92, 41
+        ini = max(0, min(sel - vis // 2, len(lista) - vis))
+        for i in range(ini, min(len(lista), ini + vis)):
+            clave, nombre, cat, nueva = lista[i]
+            y = y0 + (i - ini) * alto
+            act = i == sel
+            if act:
+                self.panel((14, y - 3, 312, alto - 3), 150)
+                pygame.draw.rect(self.sup, ROJO_UI, (14, y - 3, 4, alto - 3))
+            self.texto(nombre, 16, (30, y), AMARILLO if act else BLANCO, negrita=act)
+            self.texto(cat, 12, (30, y + 19), (150, 150, 144))
+            etiqueta = "PRINCIPAL" if clave == principal else ("NUEVA" if nueva else "")
+            if etiqueta:
+                col = AMARILLO if etiqueta == "PRINCIPAL" else (120, 190, 235)
+                self.texto(etiqueta, 11, (318, y + 21), col, "topright", True)
+        if ini > 0:
+            self.texto("↑", 14, (170, y0 - 16), GRIS, "midtop")
+        if ini + vis < len(lista):
+            self.texto("↓", 14, (170, y0 + vis * alto - 4), GRIS, "midtop")
+        # cabecera del arma (sobre la vista 3D)
+        x0 = 372
+        self.texto(datos["nombre"], 30, (x0, 22), BLANCO, negrita=True)
+        self.texto(datos["categoria"], 15, (x0 + 2, 60), GRIS)
+        xe = x0
+        for e in datos["etiquetas"]:
+            sup = fuente(12, True).render(e, True, (20, 20, 20))
+            r = pygame.Rect(xe, 84, sup.get_width() + 14, 20)
+            pygame.draw.rect(self.sup, (215, 200, 150) if e != "SILENCIADA" else (150, 210, 160), r, border_radius=4)
+            self.sup.blit(sup, (xe + 7, 87))
+            xe += r.w + 6
+        # ranuras
+        yr = 352
+        self.panel((x0 - 12, yr - 12, 450, H - yr - 34), 200)
+        filas = [dict(ranura="Arma", nombre=datos["nombre"], i=sel, n=len(lista), cambiado=False,
+                      desc="Elige el arma a modificar. ENTER: llevarla como arma principal.")] + datos["ranuras"]
+        for i, f in enumerate(filas):
+            y = yr + i * 33
+            act = i == fila
+            if act:
+                self.panel((x0 - 6, y - 4, 438, 31), 160)
+                pygame.draw.rect(self.sup, ROJO_UI, (x0 - 6, y - 4, 3, 31))
+            self.texto(f["ranura"], 14, (x0 + 6, y + 3), (165, 165, 158))
+            col = AMARILLO if act else (BLANCO if not f["cambiado"] else (240, 215, 120))
+            self.texto("◄", 14, (x0 + 160, y + 3), col if act else (110, 110, 105))
+            self.texto(f["nombre"], 15, (x0 + 290, y + 2), col, "midtop", act)
+            self.texto("►", 14, (x0 + 410, y + 3), col if act else (110, 110, 105), "topright")
+            if f["cambiado"]:
+                pygame.draw.circle(self.sup, (240, 200, 80), (x0 + 145, y + 11), 3)
+        desc = filas[min(fila, len(filas) - 1)]["desc"]
+        self.texto(desc, 13, (x0 + 6, yr + len(filas) * 33 + 6), (190, 190, 182))
+        # estadisticas
+        xs, ys = 836, 352
+        self.panel((xs - 14, ys - 12, W - xs + 2, H - ys - 34), 200)
+        self.texto("ESTADÍSTICAS", 14, (xs, ys - 4), GRIS, negrita=True)
+        self.texto("vs. de fábrica", 12, (W - 24, ys - 2), (140, 140, 134), "topright")
+        for i, st in enumerate(datos["stats"]):
+            y = ys + 22 + i * 29
+            self.texto(st["etiqueta"], 13, (xs, y), (200, 200, 192))
+            bx, bw = xs + 92, 200
+            pygame.draw.rect(self.sup, (45, 45, 45), (bx, y + 4, bw, 9))
+            f, f0 = st["frac"], st["frac0"]
+            pygame.draw.rect(self.sup, (175, 175, 168), (bx, y + 4, int(bw * min(f, f0)), 9))
+            if abs(f - f0) > 1e-4:
+                col = VERDE if st["mejor"] else ROJO_UI
+                a_, b_ = sorted((f, f0))
+                pygame.draw.rect(self.sup, col, (bx + int(bw * a_), y + 4, max(1, int(bw * (b_ - a_))), 9))
+            self.texto(st["valor"], 13, (bx + bw + 10, y), BLANCO)
+            if st["dif"]:
+                self.texto(st["dif"], 13, (W - 24, y), VERDE if st["mejor"] else ROJO_UI, "topright", True)
+        ayuda = "↑↓ elegir  ·  ←→ cambiar  ·  ENTER arma principal  ·  R de fábrica  ·  Esc volver"
+        self.panel((340, H - 30, W - 340, 30), 200)
+        self.texto(ayuda, 14, ((W + 340) // 2, H - 24), GRIS, "midtop")
 
     def graficos(self, opciones, sel):
         """Pantalla de interruptores graficos: opciones = [(atajo, nombre, descripcion, activo)]."""

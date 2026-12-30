@@ -28,21 +28,26 @@ ARSENALES = [
 CLAVES_ARSENAL = [a[0] for a in ARSENALES]
 
 # arma principal que puede elegir el jugador ("" = segun su rol)
-ARMAS_JUGADOR = ["", "rifle", "carabina", "subfusil", "escopeta", "ametralladora", "tirador", "antimaterial",
-                 "cuerno", "revolver"]
+ARMAS_JUGADOR = ["", "rifle", "carabina", "batalla", "bullpup", "cuerno", "cuerno_corto", "subfusil", "pdw",
+                 "escopeta", "escopeta_auto", "dmr", "tirador", "antimaterial", "ametralladora", "revolver",
+                 "pistola_pesada", "pistola_auto"]
 
 # (arma, peso) de primarias por arsenal y bando
 PRIMARIAS = {
-    "estandar": {MILITARES: [("rifle", 40), ("carabina", 25), ("ametralladora", 12), ("escopeta", 10),
-                             ("tirador", 9), ("antimaterial", 4)],
-                 NARCOS: [("cuerno", 55), ("subfusil", 13), ("escopeta", 10), ("ametralladora", 8),
-                          ("rifle", 8), ("revolver", 6)]},
-    "pesado": {MILITARES: [("ametralladora", 40), ("rifle", 25), ("antimaterial", 20), ("escopeta", 15)],
-               NARCOS: [("ametralladora", 40), ("cuerno", 35), ("antimaterial", 10), ("escopeta", 15)]},
-    "ligero": {MILITARES: [("subfusil", 45), ("escopeta", 30), ("revolver", 10), ("pistola", 15)],
-               NARCOS: [("subfusil", 35), ("escopeta", 25), ("revolver", 20), ("pistola", 20)]},
-    "tiradores": {MILITARES: [("tirador", 60), ("antimaterial", 25), ("carabina", 15)],
-                  NARCOS: [("tirador", 55), ("antimaterial", 20), ("cuerno", 25)]},
+    "estandar": {MILITARES: [("rifle", 32), ("carabina", 20), ("bullpup", 8), ("batalla", 7), ("ametralladora", 10),
+                             ("escopeta", 7), ("escopeta_auto", 4), ("tirador", 6), ("dmr", 5), ("antimaterial", 3),
+                             ("pdw", 4)],
+                 NARCOS: [("cuerno", 42), ("cuerno_corto", 14), ("subfusil", 11), ("escopeta", 9), ("ametralladora", 7),
+                          ("rifle", 6), ("revolver", 4), ("batalla", 4), ("pistola_pesada", 3)]},
+    "pesado": {MILITARES: [("ametralladora", 38), ("rifle", 15), ("batalla", 15), ("antimaterial", 17),
+                           ("escopeta_auto", 15)],
+               NARCOS: [("ametralladora", 38), ("cuerno", 30), ("batalla", 8), ("antimaterial", 9), ("escopeta", 15)]},
+    "ligero": {MILITARES: [("subfusil", 32), ("pdw", 18), ("escopeta", 22), ("revolver", 8), ("pistola", 10),
+                           ("pistola_auto", 10)],
+               NARCOS: [("subfusil", 28), ("escopeta", 22), ("revolver", 16), ("pistola", 12), ("pistola_auto", 12),
+                        ("pistola_pesada", 10)]},
+    "tiradores": {MILITARES: [("tirador", 42), ("dmr", 25), ("antimaterial", 20), ("carabina", 13)],
+                  NARCOS: [("tirador", 45), ("dmr", 15), ("antimaterial", 18), ("cuerno", 22)]},
     "sin_explosivos": None,   # igual que estandar
 }
 
@@ -113,7 +118,7 @@ def equipo_rol(equipo, rol, estatico=False, arsenal="estandar", primaria=""):
     if rol == "comandante":
         armas = [prim if primaria else "cuerno", corta]
         return dict(armas=_sin_dup(armas), primaria=0, frag=frag_n + 1 if explosivos else 0, gas=0, vendas=2)
-    armas = [prim] if prim in ("pistola", "revolver") else [prim, corta]
+    armas = [prim] if prim in ("pistola", "revolver", "pistola_auto", "pistola_pesada") else [prim, corta]
     return dict(armas=armas, primaria=0, frag=frag_n, gas=0, vendas=1)
 
 

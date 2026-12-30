@@ -12,7 +12,7 @@ import random
 import numpy as np
 import pygame
 
-from . import ia
+from . import armeria, ia
 from .armas import ARMAS, Arma
 from .config import FOV_BASE, MILITARES, NARCOS, SENSIBILIDAD
 from .efectos import TRANSPARENTE
@@ -328,7 +328,7 @@ class PartidaCampana(Partida):
         k_rec = [1.3, 1.15, 1.0, 0.9, 0.8][t]
         j.armas = []
         for clave in armas:
-            tipo = ARMAS[clave]
+            tipo = armeria.tipo_jugador(clave)        # con los accesorios de la armeria
             if not tipo.herramienta:
                 tipo = dataclasses.replace(tipo, dispersion=tipo.dispersion * k_disp, retroceso=tipo.retroceso * k_disp)
             a = Arma(tipo, 2)

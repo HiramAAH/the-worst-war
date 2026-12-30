@@ -5,7 +5,7 @@ import random
 import numpy as np
 import pygame
 
-from . import ia
+from . import armeria, ia
 from .config import COLOR_EQUIPO, MILITARES, NARCOS, SENSIBILIDAD
 from .conquista import OLEADA, Conquista
 from .efectos import SANGRE, TRANSPARENTE
@@ -28,6 +28,8 @@ class ModoGuerra:
         self.tam = {MILITARES: nm, NARCOS: nn}
         tickets = cfg.get("tickets") or max(100, int(40 + 6 * (nm + nn)))
         self.conq = Conquista(self, tickets, activo=self.modo == "conquista")
+        if self.modo == "conquista" and armeria.BOTS and not self.preview:
+            armeria.precargar(cfg.get("arsenal", "estandar"))
         self.despliegue_sel = 0
         self.t_despliegue = 0.0
         self.vehiculos = []
@@ -416,6 +418,8 @@ class ModoGuerra:
             nombre = random.choice(ALIAS)
         s = Soldado(eq, x, z, yaw, nombre, clase, "asalto", mult_reserva=1 if jugador else (2 if eq == MILITARES else 3),
                     arsenal=cfg.get("arsenal", "estandar"), primaria=cfg.get("arma", "") if jugador else "")
+        if jugador and armeria.BOTS:
+            armeria.equipar_jugador(s)
         s.y = self.fis.altura(s.x, s.z)
         s.ia = ia.EstadoIA("asalto", s.x, s.z, s.yaw)
         (self.militares if eq == MILITARES else self.narcos).append(s)

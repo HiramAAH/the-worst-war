@@ -6,7 +6,7 @@ import sys
 
 import pygame
 
-from juego import efectos, mallas, perfiles
+from juego import armeria, efectos, mallas, perfiles
 from juego import render as render_mod
 from juego.audio import Audio
 from juego.config import ALTO, ANCHO, FPS_MAX
@@ -22,7 +22,7 @@ from juego.render import Renderizador
 from juego.hud import FILAS_MENU, MODOS, ROLES_MENU, TICKETS
 from juego.roles import ARMAS_JUGADOR, CLAVES_ARSENAL
 
-ESTADOS_MENU = ("menu", "briefing", "perfiles", "nuevo_perfil", "estadisticas", "confirmar", "graficos")
+ESTADOS_MENU = ("menu", "briefing", "perfiles", "nuevo_perfil", "estadisticas", "confirmar", "graficos", "armeria")
 
 # Interruptores de graficos: (clave cfg, atajo, nombre, descripcion, (aviso si, aviso no), recargar escena)
 OPCIONES_GRAFICAS = [
@@ -133,6 +133,17 @@ class App:
             if o[0] != "graficos":
                 c[o[0]] = bool(aj.get(o[0], True))
             aplicar_grafico(o[0], grafico_activo(c, o[0]))
+        # armeria: solo las ranuras cambiadas de cada arma (lo invalido se descarta)
+        c["armeria"] = {}
+        arm = aj.get("armeria")
+        if isinstance(arm, dict):
+            for k, v in arm.items():
+                if k in armeria.COMPATIBLES and isinstance(v, dict):
+                    d, fab = armeria.normalizar(k, v), armeria.defecto(k)
+                    dif = {r: a for r, a in d.items() if a != fab[r]}
+                    if dif:
+                        c["armeria"][k] = dif
+        armeria.ARMERIA = c["armeria"]
         c["progreso"] = cargar_progreso()
         c["dif_campana"] = c["progreso"].get("dificultad", 1)
         c["mision"] = min(c["progreso"]["desbloqueada"], len(MISIONES) - 1)
@@ -189,6 +200,79 @@ class App:
             self.avisar(o[4][0] if v else o[4][1])
         if o[5]:
             self._preparar_menu()
+
+    # ------------------------------------------------------------- armeria
+    def abrir_armeria(self):
+        orden = armeria.ORDEN_ARMERIA
+        self.arm_sel = orden.index(self.cfg["arma"]) if self.cfg.get("arma") in orden else 0
+        self.arm_fila = 0
+        self.estado = "armeria"
+        self._vitrina()
+
+    def _vitrina(self):
+        """Pone en la escena del menu el arma elegida con sus accesorios (y su caja para encuadrarla)."""
+        clave = armeria.ORDEN_ARMERIA[self.arm_sel]
+        modelo = armeria.clave_modelo(clave, self.cfg["armeria"].get(clave))
+        cache = getattr(self, "_cajas_vitrina", {})
+        self._cajas_vitrina = cache
+        if modelo not in cache:
+            from juego.mallas_armas_mod import CONSTRUCTORES
+            v = CONSTRUCTORES[clave](armeria.leer_modelo(modelo)[1]).resultado()
+            z0, z1, y0, y1 = v[:, 2].min(), v[:, 2].max(), v[:, 1].min(), v[:, 1].max()
+            cache[modelo] = (modelo, float(z0 + z1) / 2, float(y0 + y1) / 2, float(z1 - z0))
+        self.partida.vitrina = cache[modelo]
+
+    def _cambiar_accesorio(self, ranura, paso):
+        clave = armeria.ORDEN_ARMERIA[self.arm_sel]
+        lista = armeria.COMPATIBLES[clave][ranura]
+        d = armeria.normalizar(clave, self.cfg["armeria"].get(clave))
+        nuevo = lista[(lista.index(d[ranura]) + paso) % len(lista)]
+        d[ranura] = nuevo
+        fab = armeria.defecto(clave)
+        dif = {r: a for r, a in d.items() if a != fab[r]}
+        if dif:
+            self.cfg["armeria"][clave] = dif
+        else:
+            self.cfg["armeria"].pop(clave, None)
+        armeria.ARMERIA = self.cfg["armeria"]
+        perfiles.guardar_ajustes(self.cfg)
+        self.audio.reproducir("equipar", None, 0.5)
+        self._vitrina()
+
+    def _evento_armeria(self, ev):
+        k = ev.key
+        orden = armeria.ORDEN_ARMERIA
+        clave = orden[self.arm_sel]
+        ranuras = [r for r in armeria.RANURAS if r in armeria.COMPATIBLES[clave]]
+        if k in (pygame.K_ESCAPE, pygame.K_TAB, pygame.K_BACKSPACE):
+            self.estado = "menu"
+            self.partida.vitrina = None
+        elif k in (pygame.K_UP, pygame.K_w):
+            self.arm_fila = (self.arm_fila - 1) % (len(ranuras) + 1)
+        elif k in (pygame.K_DOWN, pygame.K_s):
+            self.arm_fila = (self.arm_fila + 1) % (len(ranuras) + 1)
+        elif k in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
+            paso = -1 if k in (pygame.K_LEFT, pygame.K_a) else 1
+            if self.arm_fila == 0:
+                self.arm_sel = (self.arm_sel + paso) % len(orden)
+                self.audio.reproducir("equipar", None, 0.4)
+                self._vitrina()
+            else:
+                self._cambiar_accesorio(ranuras[self.arm_fila - 1], paso)
+        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
+            if clave in ARMAS_JUGADOR:
+                self.cfg["arma"] = clave
+                perfiles.guardar_ajustes(self.cfg)
+                self.avisar("ARMA PRINCIPAL: " + armeria.ARMAS[clave].nombre.upper())
+            else:
+                self.avisar("La pistola va siempre como arma corta (también con sus accesorios)")
+        elif k == pygame.K_r:
+            if self.cfg["armeria"].pop(clave, None) is not None:
+                armeria.ARMERIA = self.cfg["armeria"]
+                perfiles.guardar_ajustes(self.cfg)
+                self.avisar("CONFIGURACIÓN DE FÁBRICA")
+                self._vitrina()
+        return True
 
     def _evento_graficos(self, ev):
         k = ev.key
@@ -418,6 +502,8 @@ class App:
             return True
         if ev.type == pygame.KEYDOWN and self.estado in ("perfiles", "nuevo_perfil", "estadisticas", "confirmar"):
             return self._evento_perfiles(ev)
+        if ev.type == pygame.KEYDOWN and self.estado == "armeria":
+            return self._evento_armeria(ev)
         if ev.type == pygame.KEYDOWN and self.estado == "graficos":
             return self._evento_graficos(ev)
         if ev.type == pygame.KEYDOWN:
@@ -432,6 +518,9 @@ class App:
                     self.audio.reproducir("terror_metal" if self.cfg["terror"] else "vacio", None, 0.8)
                     self.avisar("MODO TERROR ACTIVADO" if self.cfg["terror"] else "Modo terror desactivado")
                     self._preparar_menu()
+                    return True
+                if k == pygame.K_TAB:
+                    self.abrir_armeria()
                     return True
                 if k == pygame.K_F1:
                     self.sel_grafico = getattr(self, "sel_grafico", 0)
@@ -676,6 +765,14 @@ class App:
                 self.hud.confirmar(self.confirmacion["texto"])
         elif self.estado == "briefing":
             self.hud.briefing(pt.m, pt.idx, self.cfg["dif_campana"], pt.tiempo)
+        elif self.estado == "armeria":
+            self.hud.limpiar()
+            orden = armeria.ORDEN_ARMERIA
+            lista = [(k, armeria.ARMAS[k].nombre, armeria.CATEGORIA[k], k in armeria.NUEVAS) for k in orden]
+            clave = orden[self.arm_sel]
+            self.hud.armeria(lista, self.arm_sel, self.arm_fila,
+                             armeria.datos_pantalla(clave, self.cfg["armeria"].get(clave)), self.cfg.get("arma"),
+                             pt.tiempo)
         elif menu:
             self.hud.menu(self.cfg, self.fila, pt.tiempo)
             if self.estado == "graficos":

@@ -4,7 +4,7 @@ import random
 
 import numpy as np
 
-from . import mallas, mallas_armas, mallas_cuerpo
+from . import armeria, mallas, mallas_armas, mallas_cuerpo
 from .mat import Rx, S, T, alinear
 
 
@@ -187,6 +187,24 @@ MODELOS_ARMA = {
     ], boca=(0, 0.0, 0.1), mano=(0.05, 0.0, 0.0), mira=0.05),
 }
 
+# armas nuevas de la armeria: misma silueta de cajas que su pariente, con su boca, mano y linea de mira
+for _k, _pa, _boca, _mano, _mira in (
+        ("batalla", "rifle", (0, 0.048, 0.668), (0, 0.0, 0.37), 0.123),
+        ("dmr", "rifle", (0, 0.048, 0.748), (0, 0.0, 0.38), 0.096),
+        ("bullpup", "carabina", (0, 0.045, 0.458), (0, 0.0, 0.24), 0.125),
+        ("pdw", "subfusil", (0, 0.04, 0.28), (0, -0.01, 0.19), 0.12),
+        ("escopeta_auto", "escopeta", (0, 0.05, 0.62), (0, 0.0, 0.33), 0.11),
+        ("cuerno_corto", "cuerno", (0, 0.05, 0.545), (0, 0.0, 0.3), 0.08),
+        ("pistola_auto", "pistola", (0, 0.045, 0.15), (0, -0.01, 0.03), 0.06),
+        ("pistola_pesada", "pistola", (0, 0.052, 0.188), (0, -0.01, 0.035), 0.069)):
+    MODELOS_ARMA[_k] = dict(MODELOS_ARMA[_pa], boca=_boca, mano=_mano, mira=_mira)
+
+
+def base_modelo(modelo):
+    """Clave del arma sin accesorios ("rifle|boca=..." -> "rifle")."""
+    return modelo.split("|", 1)[0]
+
+
 def piezas_arma(modelo):
     """Piezas del arma o herramienta: la malla detallada si los graficos estan en Detallado."""
     if mallas.ACTIVO:
@@ -223,6 +241,7 @@ def _materiales_clasicos(modelo):
 
 
 def _piezas_clasicas(modelo):
+    modelo = base_modelo(modelo)
     if modelo in MODELOS_ARMA:
         return MODELOS_ARMA[modelo]["piezas"]
     if modelo in FORMAS_MELEE:
@@ -231,7 +250,7 @@ def _piezas_clasicas(modelo):
 
 
 # armas que se sostienen con una mano adelante (pose de pistola)
-POSE_CORTA = ("pistola", "revolver", "botiquin", "radio")
+POSE_CORTA = ("pistola", "revolver", "botiquin", "radio", "pistola_auto", "pistola_pesada")
 
 
 # ------------------------------------------------------------------ apariencia
@@ -588,8 +607,9 @@ def partes_brazos(ap, modelo, primera=False):
                          pieza((0.35, -0.5, -0.06), (0.08, 0.1, 0.08), ap.guantes, malla="mano")],
              "arma": []}
         return g, (0, 0, 0.3), (0, 0, 0.3)
-    info = MODELOS_ARMA[modelo]
-    corta = modelo in POSE_CORTA
+    base = base_modelo(modelo)
+    info = MODELOS_ARMA[base]
+    corta = base in POSE_CORTA
     if corta:
         W = T(-0.02, -0.06, 0.46)
     else:
@@ -597,7 +617,7 @@ def partes_brazos(ap, modelo, primera=False):
     arma = transformar(W, piezas_arma(modelo))
     mano_d = (W @ np.array((0, -0.04, 0.0, 1), dtype="f4"))[:3]
     mano_i = (W @ np.array((*info["mano"], 1), dtype="f4"))[:3]
-    if modelo in ("pistola", "revolver"):
+    if base in ("pistola", "revolver", "pistola_auto", "pistola_pesada"):
         mano_i = mano_d + np.array((0.045, -0.01, -0.02), dtype="f4")
     if primera:
         codo_d = mano_d + np.array((-0.05, -0.13, -0.26), dtype="f4")
@@ -609,6 +629,11 @@ def partes_brazos(ap, modelo, primera=False):
     g = {"brazo_d": [bd, pieza(mano_d, (0.08, 0.09, 0.1), ap.guantes, malla="mano")],
          "brazo_i": [bi, pieza(mano_i, (0.08, 0.08, 0.1), ap.guantes, malla="mano")],
          "arma": arma}
-    boca = (W @ np.array((*info["boca"], 1), dtype="f4"))[:3]
-    mira = (W @ np.array((0, info["mira"], 0.1, 1), dtype="f4"))[:3]
+    boca_l, mira_l = info["boca"], info["mira"]
+    if base in armeria.COMPATIBLES:
+        from .mallas_armas_mod import MONTAJES
+        _, cfg = armeria.leer_modelo(modelo)
+        boca_l, mira_l = armeria.geometria(base, cfg, MONTAJES[base], boca_l, mira_l)
+    boca = (W @ np.array((*boca_l, 1), dtype="f4"))[:3]
+    mira = (W @ np.array((0, mira_l, 0.1, 1), dtype="f4"))[:3]
     return g, boca, mira

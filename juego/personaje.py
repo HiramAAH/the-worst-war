@@ -4,7 +4,7 @@ import random
 
 import numpy as np
 
-from . import mallas, mallas_cuerpo
+from . import armeria, mallas, mallas_cuerpo
 from .armas import ARMAS, Arma
 from .config import MILITARES
 from .mat import Rx, Ry, S, T, direccion
@@ -94,6 +94,8 @@ class Soldado:
         self._brazos = {}
         eq = equipo_rol(equipo, clase, self.estatico, arsenal, primaria)
         self.armas = [Arma(ARMAS[k], mult_reserva) for k in eq["armas"]]
+        if armeria.BOTS:
+            armeria.variar_bot(self)
         self.idx_arma = eq["primaria"]
         self.frag = eq["frag"]
         self.gas = eq["gas"]
@@ -330,7 +332,7 @@ class Soldado:
             return pose
         if self.rendido:
             return "rendido"
-        return self.arma.tipo.clave
+        return self.arma.tipo.modelo or self.arma.tipo.clave
 
     def brazos(self, primera=False):
         """Devuelve ({grupo: (M, C) | None}, boca, mira)."""
