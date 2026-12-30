@@ -5,11 +5,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import mallas, mallas_escenario
 from .fisica import Terreno
 
 
 class Caja:
-    __slots__ = ("c", "t", "color", "yaw", "solida", "bala", "vista", "emis", "dinamica", "idx_fis", "grupo")
+    __slots__ = ("c", "t", "color", "yaw", "solida", "bala", "vista", "emis", "dinamica", "idx_fis", "grupo",
+                 "malla", "oculta", "origen")
 
     def __init__(self, c, t, color, yaw, solida, bala, vista, emis):
         self.c, self.t, self.color, self.yaw = c, t, color, yaw
@@ -17,6 +19,9 @@ class Caja:
         self.dinamica = False
         self.idx_fis = -1
         self.grupo = None             # modo zombies: "puerta:N" se quita al comprar la puerta
+        self.malla = 0                # tipo de malla detallada (0 = caja); ver mallas_escenario
+        self.oculta = False           # solo fisica: no se dibuja (otra caja lleva la malla visible)
+        self.origen = None            # malla "local" (en metros): punto de origen en el mundo
 
 
 @dataclass
@@ -118,14 +123,56 @@ class Constructor:
         self.rng = random.Random(semilla)
         self.luces = []
         self.fuegos = []
+        self.n_extra = 0           # cajas de detalle visual (modo Detallado): no cuentan para presupuestos
 
-    def caja(self, x, y, z, sx, sy, sz, color, yaw=0.0, solida=True, bala=True, vista=True, var=0.06, emis=0.0):
+    def contar(self):
+        """Cajas del mapa sin contar los detalles visuales del modo Detallado."""
+        return len(self.cajas) - self.n_extra
+
+    def caja(self, x, y, z, sx, sy, sz, color, yaw=0.0, solida=True, bala=True, vista=True, var=0.06, emis=0.0,
+             malla=None):
         k = 1 + self.rng.uniform(-var, var)
         col = tuple(min(1.0, ch / 255 * k) for ch in color)
-        self.cajas.append(Caja((x, y + sy / 2, z), (sx, sy, sz), col, yaw, solida, bala, vista, emis))
+        cj = Caja((x, y + sy / 2, z), (sx, sy, sz), col, yaw, solida, bala, vista, emis)
+        if malla is not None and mallas.ACTIVO:
+            cj.malla = mallas_escenario.tipo(malla) if isinstance(malla, str) else int(malla)
+        self.cajas.append(cj)
+        return cj
 
-    def deco(self, x, y, z, sx, sy, sz, color, yaw=0.0, var=0.06, emis=0.0):
-        self.caja(x, y, z, sx, sy, sz, color, yaw, False, False, False, var, emis)
+    def deco(self, x, y, z, sx, sy, sz, color, yaw=0.0, var=0.06, emis=0.0, malla=None):
+        return self.caja(x, y, z, sx, sy, sz, color, yaw, False, False, False, var, emis, malla)
+
+    def _extra(self, x, y, z, sx, sy, sz, color, yaw=0.0, malla=None, emis=0.0):
+        """Detalle solo visual del modo Detallado. No usa el generador aleatorio (el mapa no cambia)."""
+        if not mallas.ACTIVO:
+            return None
+        col = tuple(min(1.0, ch / 255) for ch in color)
+        cj = Caja((x, y + sy / 2, z), (sx, sy, sz), col, yaw, False, False, False, emis)
+        if malla is not None:
+            cj.malla = mallas_escenario.tipo(malla) if isinstance(malla, str) else int(malla)
+        self.cajas.append(cj)
+        self.n_extra += 1
+        return cj
+
+    def _vehiculo_hd(self, n0, clave, x, y, z, yaw, color, quemado=False):
+        """Sustituye las cajas visibles de un vehiculo de utileria (desde el indice n0) por sus mallas."""
+        if not mallas.ACTIVO:
+            return
+        from . import mallas_vehiculos
+        if not mallas_vehiculos.tiene_estatico(clave):
+            return
+        partes = self.cajas[n0:]
+        ref = next((c for c in partes if c.solida), partes[0])
+        for c in partes:
+            if c.emis < 0.5:
+                c.oculta = True
+        tp, tf = mallas_vehiculos.tipos_estaticos(clave)
+        fijo = (0.3, 0.28, 0.26) if quemado else (1.0, 1.0, 1.0)
+        for t, col in ((tp, tuple(ch / 255 for ch in color)), (tf, fijo)):
+            cj = Caja(ref.c, ref.t, col, yaw, False, False, False, 0.0)
+            cj.malla, cj.origen = t, (x, y, z)
+            self.cajas.append(cj)
+            self.n_extra += 1
 
     def plano(self, x0, z0, x1, z1, y, color, alto=0.006, bala=False):
         self.caja((x0 + x1) / 2, y, (z0 + z1) / 2, x1 - x0, alto, z1 - z0, color,
@@ -154,14 +201,30 @@ class Constructor:
             else:
                 self.caja(x1, y + yb, mid, grosor, yt - yb, s1 - s0, color)
 
+        def adorno(s0, s1, yb, alto_a, prof, col):
+            mid = a0 + (s0 + s1) / 2
+            if horizontal:
+                self._extra(mid, y + yb, z1, s1 - s0, alto_a, grosor + prof, col)
+            else:
+                self._extra(x1, y + yb, mid, grosor + prof, alto_a, s1 - s0, col)
+
+        claro = tuple(min(255, int(ch * 1.18) + 12) for ch in color)
+        marco = (92, 66, 44)
         cur = 0.0
         for s0, s1, tipo in huecos:
             seg(cur, s0, 0, alto)
             if tipo == "p":
                 seg(s0, s1, alto_puerta, alto)
+                if mallas.ACTIVO and alto - alto_puerta > 0.05:
+                    adorno(s0 - 0.06, s0, 0.0, alto_puerta, 0.05, marco)
+                    adorno(s1, s1 + 0.06, 0.0, alto_puerta, 0.05, marco)
+                    adorno(s0 - 0.06, s1 + 0.06, alto_puerta, 0.08, 0.05, marco)
             else:
                 seg(s0, s1, 0, 1.0)
                 seg(s0, s1, 2.0, alto)
+                if mallas.ACTIVO:
+                    adorno(s0 - 0.08, s1 + 0.08, 0.94, 0.07, 0.12, claro)      # alfeizar
+                    adorno(s0 - 0.05, s1 + 0.05, 2.0, 0.08, 0.05, claro)       # dintel
                 if rejas:
                     for k in range(int((s1 - s0) / 0.25)):
                         pos = a0 + s0 + 0.12 + k * 0.25
@@ -246,7 +309,9 @@ class Constructor:
              (0, 0.4, 2.62, 1.95, 0.25, 0.1, gris, "d"),
              (0.65, 0.75, 2.61, 0.3, 0.12, 0.04, luz, "e" if not quemado else "d"),
              (-0.65, 0.75, 2.61, 0.3, 0.12, 0.04, luz, "e" if not quemado else "d")]
+        n0 = len(self.cajas)
         self.grupo(x, y, z, yaw, p + self._ruedas(1.95, 1.6, 0.8))
+        self._vehiculo_hd(n0, "tecnica", x, y, z, yaw, color, quemado)
 
     def suv(self, x, z, yaw, color=(20, 20, 22), y=0.0):
         vid = (12, 12, 15)
@@ -254,7 +319,9 @@ class Constructor:
              (0, 1.25, -0.3, 1.95, 0.65, 3.6, color, "s"),
              (0, 1.3, -0.3, 1.99, 0.5, 3.4, vid, "d"),
              (0, 1.3, 1.51, 1.7, 0.5, 0.03, vid, "d")]
+        n0 = len(self.cajas)
         self.grupo(x, y, z, yaw, p + self._ruedas(2.0, 1.55, 0.85))
+        self._vehiculo_hd(n0, "suv", x, y, z, yaw, color)
 
     def sedan(self, x, z, yaw, color, y=0.0, quemado=False):
         vid = (30, 36, 44)
@@ -263,7 +330,9 @@ class Constructor:
         p = [(0, 0.3, 0, 1.8, 0.6, 4.4, color, "s"),
              (0, 0.9, -0.2, 1.7, 0.5, 2.3, color, "s"),
              (0, 0.95, -0.2, 1.74, 0.38, 2.1, vid, "d")]
+        n0 = len(self.cajas)
         self.grupo(x, y, z, yaw, p + self._ruedas(1.8, 1.4, 0.62, 0.25))
+        self._vehiculo_hd(n0, "sedan", x, y, z, yaw, color, quemado)
 
     def humvee(self, x, z, yaw, y=0.0):
         ol, vid = (88, 94, 62), (30, 36, 40)
@@ -275,7 +344,9 @@ class Constructor:
              (0, 2.3, 0.1, 0.08, 0.08, 1.0, (25, 25, 25), "d"),
              (0.75, 1.0, 2.41, 0.25, 0.15, 0.04, (255, 250, 220), "e"),
              (-0.75, 1.0, 2.41, 0.25, 0.15, 0.04, (255, 250, 220), "e")]
+        n0 = len(self.cajas)
         self.grupo(x, y, z, yaw, p + self._ruedas(2.25, 1.5, 1.0, 0.4))
+        self._vehiculo_hd(n0, "humvee", x, y, z, yaw, ol)
 
     def camion(self, x, z, yaw, y=0.0, quemado=False):
         ol, lona, vid = (82, 90, 58), (92, 98, 66), (30, 36, 40)
@@ -285,7 +356,9 @@ class Constructor:
              (0, 1.6, 3.56, 2.0, 0.6, 0.03, vid, "d"),
              (0, 1.0, -1.2, 2.5, 0.4, 5.0, ol, "s"),
              (0, 1.4, -1.2, 2.5, 1.8, 5.0, lona, "s")]
+        n0 = len(self.cajas)
         self.grupo(x, y, z, yaw, p + self._ruedas(2.45, 2.2, 1.1, 0.4) + [(sx * 1.22, 0, -2.6, 0.4, 1.1, 1.1, (22, 22, 22), "d") for sx in (-1, 1)])
+        self._vehiculo_hd(n0, "camion", x, y, z, yaw, ol, quemado)
 
     def avioneta(self, x, z, yaw, y=0.0, color=(232, 232, 228), franja=(40, 70, 140)):
         """Avioneta de ala alta tipo Cessna (la nariz mira a +Z con yaw 0)."""
@@ -314,59 +387,70 @@ class Constructor:
 
     # ------------------------------------------------------------- entorno
     def poste(self, x, z, y=0.0, altura=6.0, brazo=1.2, dir_brazo=0.0, luz=True):
-        self.caja(x, y, z, 0.16, altura, 0.16, (70, 70, 72))
+        self.caja(x, y, z, 0.16, altura, 0.16, (70, 70, 72), malla="poste")
         bx, bz = math.sin(dir_brazo) * brazo, math.cos(dir_brazo) * brazo
-        self.deco(x + bx / 2, y + altura - 0.1, z + bz / 2, abs(bx) + 0.1, 0.1, abs(bz) + 0.1, (70, 70, 72))
-        self.deco(x + bx, y + altura - 0.25, z + bz, 0.5, 0.15, 0.3, (255, 220, 160), emis=1.0 if luz else 0.0)
+        self.deco(x + bx / 2, y + altura - 0.1, z + bz / 2, abs(bx) + 0.1, 0.1, abs(bz) + 0.1, (70, 70, 72),
+                  malla="redondo")
+        self.deco(x + bx, y + altura - 0.25, z + bz, 0.5, 0.15, 0.3, (255, 220, 160), emis=1.0 if luz else 0.0,
+                  malla="redondo")
+        self._extra(x + bx, y + altura - 0.12, z + bz, 0.62, 0.16, 0.42, (60, 60, 62), malla="lampara")
         if luz:
             self.luz(x + bx, y + altura - 0.6, z + bz, 16.0, (1.25, 0.85, 0.5))
 
     def pino(self, x, z, y, h):
-        self.caja(x, y - 0.3, z, 0.32, h * 0.5, 0.32, (90, 62, 40))
+        self.caja(x, y - 0.3, z, 0.32, h * 0.5, 0.32, (90, 62, 40), malla="tronco")
         verde = self.rng.choice([(40, 72, 42), (52, 82, 46), (34, 62, 38)])
         for i, w in enumerate((2.6, 2.0, 1.3, 0.7)):
             self.caja(x, y + h * (0.25 + i * 0.18), z, w * h / 7, h * 0.24, w * h / 7, verde,
-                      yaw=self.rng.uniform(0, 1.5), solida=False, bala=False, vista=True)
+                      yaw=self.rng.uniform(0, 1.5), solida=False, bala=False, vista=True,
+                      malla="pino%d" % ((i + int(abs(x * 3.1 + z * 1.7))) % 2))
 
     def arbol(self, x, z, y, h, verdes=((52, 96, 44), (64, 110, 50), (40, 84, 40), (78, 118, 52))):
         """Arbol de copa ancha (selva, plaza): tronco solido y dos copas que tapan la vista."""
-        self.caja(x, y - 0.3, z, 0.38, h * 0.62 + 0.3, 0.38, (96, 70, 48))
+        self.caja(x, y - 0.3, z, 0.38, h * 0.62 + 0.3, 0.38, (96, 70, 48), malla="tronco")
         a = h * self.rng.uniform(0.55, 0.8)
         v = self.rng.choice(verdes)
         yaw = self.rng.uniform(0, 1.5)
-        self.caja(x, y + h * 0.5, z, a, h * 0.32, a, v, yaw=yaw, solida=False, bala=False, vista=True)
+        k = int(abs(x * 3.1 + z * 1.7))
+        self.caja(x, y + h * 0.5, z, a, h * 0.32, a, v, yaw=yaw, solida=False, bala=False, vista=True,
+                  malla="copa%d" % (k % 3))
         self.caja(x, y + h * 0.78, z, a * 0.62, h * 0.24, a * 0.62, v, yaw=yaw + 0.7, solida=False, bala=False,
-                  vista=True)
+                  vista=True, malla="copa%d" % ((k + 1) % 3))
 
     def palmera(self, x, z, y, h):
-        self.caja(x, y - 0.3, z, 0.3, h + 0.3, 0.3, (120, 96, 66))
+        self.caja(x, y - 0.3, z, 0.3, h + 0.3, 0.3, (120, 96, 66), malla="palma_tronco")
         v = (70, 116, 50)
         for i in range(4):
             a = i * math.pi / 2 + self.rng.uniform(-0.3, 0.3)
-            self.deco(x + math.sin(a) * 1.4, y + h - 0.3, z + math.cos(a) * 1.4, 0.7, 0.12, 3.0, v, yaw=a)
+            cj = self.deco(x + math.sin(a) * 1.4, y + h - 0.3, z + math.cos(a) * 1.4, 0.7, 0.12, 3.0, v, yaw=a,
+                           malla="hoja_palma")
+            if cj.malla:      # la fronda detallada se arquea: caja mas alta y un poco mas abajo
+                cj.c = (cj.c[0], cj.c[1] - 0.35, cj.c[2])
+                cj.t = (1.0, 1.0, 3.2)
 
     def cactus(self, x, z, y, h):
         verde = self.rng.choice([(72, 112, 62), (84, 120, 66), (64, 100, 58)])
-        self.caja(x, y - 0.2, z, 0.42, h + 0.2, 0.42, verde, var=0.08)
+        self.caja(x, y - 0.2, z, 0.42, h + 0.2, 0.42, verde, var=0.08, malla="cactus")
         for lado in (-1, 1):
             if self.rng.random() < 0.65:
                 yb = y + h * self.rng.uniform(0.35, 0.55)
-                self.deco(x + lado * 0.45, yb, z, 0.55, 0.3, 0.32, verde)
-                self.deco(x + lado * 0.62, yb, z, 0.3, h * 0.35, 0.3, verde)
+                self.deco(x + lado * 0.45, yb, z, 0.55, 0.3, 0.32, verde, malla="redondo")
+                self.deco(x + lado * 0.62, yb, z, 0.3, h * 0.35, 0.3, verde, malla="cactus")
 
     def nopal(self, x, z, y):
         v = (96, 132, 70)
         for i in range(self.rng.randint(2, 4)):
             self.deco(x + self.rng.uniform(-0.4, 0.4), y + i * 0.25, z + self.rng.uniform(-0.4, 0.4),
-                      0.5, 0.6, 0.1, v, yaw=self.rng.uniform(0, 3))
+                      0.5, 0.6, 0.1, v, yaw=self.rng.uniform(0, 3), malla="nopal")
 
     def roca(self, x, z, y, s):
         g = self.rng.randint(95, 125)
-        self.caja(x, y - 0.4 * s, z, s * 1.3, s * 1.1, s, (g, g - 4, g - 10), yaw=self.rng.uniform(0, 3))
+        self.caja(x, y - 0.4 * s, z, s * 1.3, s * 1.1, s, (g, g - 4, g - 10), yaw=self.rng.uniform(0, 3),
+                  malla="roca%d" % (int(abs(x * 2.3 + z * 1.3)) % 3))
 
     def costales(self, x, z, y, largo, yaw):
         for i in range(2):
-            self.caja(x, y + i * 0.38, z, largo, 0.38, 0.55, (150, 135, 95), yaw=yaw, var=0.1)
+            self.caja(x, y + i * 0.38, z, largo, 0.38, 0.55, (150, 135, 95), yaw=yaw, var=0.1, malla="costales")
 
     def barril(self, x, z, y, color, explosivo=None):
         """Los barriles rojos son explosivos (caja dinamica, se dibuja aparte)."""
@@ -376,23 +460,24 @@ class Constructor:
             self.caja(x, y, z, 0.58, 0.9, 0.58, (165, 32, 26), var=0.05)
             self.cajas[-1].dinamica = True
         else:
-            self.caja(x, y, z, 0.58, 0.9, 0.58, color, var=0.1)
+            self.caja(x, y, z, 0.58, 0.9, 0.58, color, var=0.1, malla="barril")
 
     def cajas_paquetes(self, x, z, y, n=6):
         for i in range(n):
             self.deco(x + self.rng.uniform(-0.3, 0.3), y + (i // 3) * 0.12, z + self.rng.uniform(-0.4, 0.4),
-                      0.28, 0.11, 0.2, (225, 225, 215), yaw=self.rng.uniform(0, 3))
+                      0.28, 0.11, 0.2, (225, 225, 215), yaw=self.rng.uniform(0, 3), malla="paquete")
 
     def carpa(self, x, z, y, ancho, fondo, color=(84, 92, 60)):
-        self.caja(x, y - 0.2, z, ancho, 2.4, fondo, color, var=0.04)
-        self.deco(x, y + 2.2, z, ancho * 0.7, 0.5, fondo + 0.1, color)
+        self.caja(x, y - 0.2, z, ancho, 2.4, fondo, color, var=0.04, malla="tienda")
+        cj = self.deco(x, y + 2.2, z, ancho * 0.7, 0.5, fondo + 0.1, color)
+        cj.oculta = mallas.ACTIVO
 
     def torre(self, tx, tz, y, alto=4.4):
         """Torre de vigilancia de madera. Devuelve la altura de la plataforma."""
         for sx in (-1.1, 1.1):
             for sz in (-1.1, 1.1):
-                self.caja(tx + sx, y - 0.3, tz + sz, 0.2, alto + 0.3, 0.2, (90, 66, 44))
-        self.caja(tx, y + alto - 0.1, tz, 2.7, 0.2, 2.7, (100, 74, 50))
+                self.caja(tx + sx, y - 0.3, tz + sz, 0.2, alto + 0.3, 0.2, (90, 66, 44), malla="tabla")
+        self.caja(tx, y + alto - 0.1, tz, 2.7, 0.2, 2.7, (100, 74, 50), malla="tabla")
         for sx, sz, ax, az in ((0, 1.3, 2.7, 0.08), (0, -1.3, 2.7, 0.08), (1.3, 0, 0.08, 2.7), (-1.3, 0, 0.08, 2.7)):
             self.caja(tx + sx, y + alto + 0.1, tz + sz, ax, 0.9, az, (100, 74, 50), solida=False)
         self.deco(tx, y + alto + 2.2, tz, 3.0, 0.08, 3.0, (145, 145, 140))
@@ -440,6 +525,14 @@ class Constructor:
             return x1 - x0, lambda t, y, w, h, col, e=0.0: self.deco(x0 + t, y, fz, w, h, 0.06, col, emis=e)
         fx = x0 - sep if frente == "o" else x1 + sep
         return z1 - z0, lambda t, y, w, h, col, e=0.0: self.deco(fx, y, z0 + t, 0.06, h, w, col, emis=e)
+
+    def _cara_extra(self, frente, x0, z0, x1, z1, sep):
+        """Como _cara pero para detalles del modo Detallado (no usa el generador aleatorio)."""
+        if frente in "sn":
+            fz = z0 - sep if frente == "s" else z1 + sep
+            return lambda t, y, w, h, col: self._extra(x0 + t, y, fz, w, h, 0.14, col)
+        fx = x0 - sep if frente == "o" else x1 + sep
+        return lambda t, y, w, h, col: self._extra(fx, y, z0 + t, 0.14, h, w, col)
 
     def casa(self, x0, z0, x1, z1, alto, color, frente="s", entrable=True, y=0.0, techo=(100, 95, 90),
              noche=False, pretil=False, divisiones=True, muebles=True, puerta_trasera=True, interior=None,
@@ -543,6 +636,7 @@ class Constructor:
         for xx in (x0 + 0.12, x1 - 0.12):
             self.caja(xx, alto, cz, 0.25, 1.0, z1 - z0, color)
         L, cara = self._cara(frente, x0, z0, x1, z1, 0.03)
+        cara_x = self._cara_extra(frente, x0, z0, x1, z1, 0.06)
         pisos = max(1, int(alto // 3))
         anuncio = self.rng.choice([(190, 40, 40), (40, 90, 170), (220, 180, 40), (40, 140, 80), (230, 230, 230)])
         for p in range(pisos):
@@ -555,6 +649,8 @@ class Constructor:
                     encendida = self.rng.random() < (0.25 if noche else 0.08)
                     cara(t, p * 3 + 0.9, 1.2, 1.4, (240, 200, 130) if encendida else (38, 46, 56),
                          1.0 if encendida else 0.0)
+                    if mallas.ACTIVO:
+                        cara_x(t, p * 3 + 0.82, 1.45, 0.1, tuple(min(255, int(ch * 1.2) + 15) for ch in color))
                 t += 2.6
         L2, cara2 = self._cara(frente, x0, z0, x1, z1, 0.07)
         cara2(L / 2, 2.7, L * 0.85, 0.55, anuncio)

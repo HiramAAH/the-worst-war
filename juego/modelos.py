@@ -1,8 +1,10 @@
 """Modelos low poly hechos de cajas: personajes, armas y vestimenta."""
+import math
 import random
 
 import numpy as np
 
+from . import mallas, mallas_armas, mallas_cuerpo
 from .mat import Rx, S, T, alinear
 
 
@@ -10,20 +12,27 @@ def c(r, g, b):
     return (r / 255, g / 255, b / 255)
 
 
-def pieza(off, tam, color, rot=None, emis=0.0):
+def _col(color, emis, malla):
+    if malla is None:
+        return (*color, emis)
+    return mallas.color(color, emis, mallas_cuerpo.TIPOS[malla])
+
+
+def pieza(off, tam, color, rot=None, emis=0.0, malla=None):
+    """Caja (o malla unitaria detallada `malla`, ver mallas_cuerpo) centrada en off."""
     m = T(*off)
     if rot is not None:
         m = m @ rot
-    return (m @ S(*tam), (*color, emis))
+    return (m @ S(*tam), _col(color, emis, malla))
 
 
-def segmento(a, b, grosor, color):
+def segmento(a, b, grosor, color, malla="brazo"):
     a = np.asarray(a, dtype="f4")
     b = np.asarray(b, dtype="f4")
     d = b - a
     largo = float(np.linalg.norm(d))
     m = T(*((a + b) / 2)) @ alinear(d / largo) @ S(grosor, grosor, largo)
-    return (m, (*color, 0.0))
+    return (m, _col(color, 0.0, malla))
 
 
 def empaquetar(piezas):
@@ -169,6 +178,23 @@ MODELOS_ARMA = {
         pieza((0, -0.01, 0.047), (0.05, 0.05, 0.006), GRIS),
     ], boca=(0, 0.0, 0.1), mano=(0.05, 0.0, 0.0), mira=0.05),
 }
+
+def piezas_arma(modelo):
+    """Piezas del arma o herramienta: la malla detallada si los graficos estan en Detallado."""
+    if mallas.ACTIVO:
+        hd = mallas_armas.piezas(modelo, lambda: _piezas_clasicas(modelo))
+        if hd is not None:
+            return hd
+    return _piezas_clasicas(modelo)
+
+
+def _piezas_clasicas(modelo):
+    if modelo in MODELOS_ARMA:
+        return MODELOS_ARMA[modelo]["piezas"]
+    if modelo in FORMAS_MELEE:
+        return FORMAS_MELEE[modelo]()
+    return [pieza((0, 0.0, 0.08), (0.02, 0.03, 0.1), NEGRO), pieza((0, 0.01, 0.2), (0.01, 0.035, 0.16), c(190, 192, 196))]
+
 
 # armas que se sostienen con una mano adelante (pose de pistola)
 POSE_CORTA = ("pistola", "revolver", "botiquin", "radio")
@@ -342,7 +368,7 @@ def _extras_rol(ap, p, frente):
     """Mochila de medico, bandolera de granadero, radio de comandante o cadena del jefe."""
     if ap.clase == "medico":
         mochila = c(60, 66, 48) if ap.casco is not None else c(70, 55, 40)
-        p.append(pieza((0, 1.26, -0.2), (0.34, 0.4, 0.16), mochila))
+        p.append(pieza((0, 1.26, -0.2), (0.34, 0.4, 0.16), mochila, malla="mochila"))
         p.append(pieza((0, 1.3, -0.283), (0.16, 0.16, 0.008), BLANCO_M))
         p.append(pieza((0, 1.3, -0.289), (0.11, 0.035, 0.006), ROJO_M))
         p.append(pieza((0, 1.3, -0.289), (0.035, 0.11, 0.006), ROJO_M))
@@ -350,13 +376,20 @@ def _extras_rol(ap, p, frente):
         p.append(pieza((0.255, 1.37, 0), (0.008, 0.045, 0.045), ROJO_M))
     elif ap.clase == "granadero":
         for i in range(5):
-            p.append(pieza((0.16 - i * 0.075, 1.41 - i * 0.065, frente + 0.03), (0.055, 0.08, 0.05), c(62, 70, 46)))
-        p.append(pieza((0.0, 0.95, -0.15), (0.3, 0.12, 0.1), c(62, 70, 46)))
+            p.append(pieza((0.16 - i * 0.075, 1.41 - i * 0.065, frente + 0.03), (0.055, 0.08, 0.05), c(62, 70, 46),
+                           malla="bolsa_chica"))
+        p.append(pieza((0.0, 0.95, -0.15), (0.3, 0.12, 0.1), c(62, 70, 46), malla="bolsas"))
     elif ap.clase == "comandante" and ap.casco is not None:
-        p.append(pieza((0, 1.28, -0.2), (0.3, 0.36, 0.15), c(40, 44, 34)))
+        p.append(pieza((0, 1.28, -0.2), (0.3, 0.36, 0.15), c(40, 44, 34), malla="mochila"))
         p.append(pieza((0.1, 1.75, -0.22), (0.015, 0.6, 0.015), NEGRO))
         p.append(pieza((-0.12, 1.4, frente + 0.02), (0.05, 0.09, 0.03), NEGRO))
-    if ap.cadena:
+    if ap.cadena and mallas.ACTIVO:
+        for i in range(13):
+            a = (i / 12 - 0.5) * 2.4
+            p.append(pieza((math.sin(a) * 0.1, 1.47 - math.cos(a) * 0.075, 0.125 + 0.005 * math.cos(a)),
+                           (0.016, 0.012, 0.01), ORO, emis=0.1, malla="ojo"))
+        p.append(pieza((0, 1.365, 0.13), (0.05, 0.06, 0.014), ORO, emis=0.15, malla="bolsa_chica"))
+    elif ap.cadena:
         p.append(pieza((0, 1.43, 0.125), (0.2, 0.022, 0.012), ORO))
         p.append(pieza((0, 1.36, 0.13), (0.055, 0.065, 0.012), ORO, emis=0.15))
 
@@ -365,48 +398,58 @@ def partes_superiores(ap):
     """Devuelve {"torso": [...], "cabeza": [...]} en el marco del cuerpo."""
     oscuro = tuple(v * 0.7 for v in ap.pantalon)
     p = [
-        pieza((0, 0.95, 0), (0.4, 0.13, 0.23), oscuro),
-        pieza((0, 1.22, 0), (0.42, 0.5, 0.24), ap.camisa),
-        pieza((0, 1.5, 0), (0.12, 0.07, 0.12), ap.piel),
+        pieza((0, 0.95, 0), (0.4, 0.13, 0.23), oscuro, malla="cadera"),
+        pieza((0, 1.22, 0), (0.42, 0.5, 0.24), ap.camisa, malla="torso"),
+        pieza((0, 1.5, 0), (0.12, 0.07, 0.12), ap.piel, malla="cuello"),
     ]
     frente = 0.12
     if ap.chaleco is not None:
-        p.append(pieza((0, 1.24, 0), (0.46, 0.4, 0.3), ap.chaleco))
-        p.append(pieza((0, 1.1, 0.16), (0.34, 0.1, 0.06), tuple(v * 0.8 for v in ap.chaleco)))
+        p.append(pieza((0, 1.24, 0), (0.46, 0.4, 0.3), ap.chaleco, malla="chaleco"))
+        p.append(pieza((0, 1.1, 0.16), (0.34, 0.1, 0.06), tuple(v * 0.8 for v in ap.chaleco), malla="bolsas"))
         frente = 0.15
+    if mallas.ACTIVO:
+        p.append(pieza((0, 0.99, 0.118), (0.05, 0.035, 0.01), c(150, 150, 140)))     # hebilla
     _extras_rol(ap, p, frente)
     torso = p
     p = []
     cabeza = c(25, 25, 27) if ap.pasamontanas else ap.piel
-    p.append(pieza((0, 1.63, 0), (0.21, 0.23, 0.23), cabeza))
+    p.append(pieza((0, 1.63, 0), (0.21, 0.23, 0.23), cabeza, malla="cabeza"))
     if ap.pasamontanas:
         p.append(pieza((0, 1.655, 0.114), (0.15, 0.045, 0.01), ap.piel))
     for x in (-0.05, 0.05):
-        p.append(pieza((x, 1.655, 0.117), (0.03, 0.02, 0.006), c(20, 18, 16)))
+        if mallas.ACTIVO:
+            p.append(pieza((x, 1.657, 0.1125), (0.028, 0.015, 0.01), c(205, 198, 188), malla="ojo"))
+            p.append(pieza((x, 1.657, 0.1172), (0.0135, 0.0135, 0.005), c(28, 22, 18), malla="ojo"))
+        else:
+            p.append(pieza((x, 1.655, 0.117), (0.03, 0.02, 0.006), c(20, 18, 16)))
     if ap.casco is not None:
-        p.append(pieza((0, 1.75, 0), (0.27, 0.11, 0.29), ap.casco))
-        p.append(pieza((0, 1.71, 0.02), (0.29, 0.03, 0.31), ap.casco))
+        p.append(pieza((0, 1.75, 0), (0.27, 0.11, 0.29), ap.casco, malla="casco"))
+        p.append(pieza((0, 1.71, 0.02), (0.29, 0.03, 0.31), ap.casco, malla="casco_ala"))
         if ap.clase == "medico":
-            p.append(pieza((0, 1.765, 0.146), (0.07, 0.07, 0.006), BLANCO_M))
-            p.append(pieza((0, 1.765, 0.15), (0.05, 0.016, 0.004), ROJO_M))
-            p.append(pieza((0, 1.765, 0.15), (0.016, 0.05, 0.004), ROJO_M))
+            z, rot = (0.12, Rx(-0.55)) if mallas.ACTIVO else (0.146, None)
+            p.append(pieza((0, 1.765, z), (0.07, 0.07, 0.006), BLANCO_M, rot))
+            p.append(pieza((0, 1.765, z + 0.004), (0.05, 0.016, 0.004), ROJO_M, rot))
+            p.append(pieza((0, 1.765, z + 0.004), (0.016, 0.05, 0.004), ROJO_M, rot))
     elif ap.sombrero is not None:
-        p.append(pieza((0, 1.755, 0), (0.44, 0.025, 0.44), ap.sombrero))
-        p.append(pieza((0, 1.81, -0.01), (0.23, 0.11, 0.25), ap.sombrero))
-        p.append(pieza((0, 1.775, -0.01), (0.235, 0.025, 0.255), c(30, 24, 20)))
+        p.append(pieza((0, 1.755, 0), (0.44, 0.025, 0.44), ap.sombrero, malla="sombrero_ala"))
+        p.append(pieza((0, 1.81, -0.01), (0.23, 0.11, 0.25), ap.sombrero, malla="sombrero_copa"))
+        p.append(pieza((0, 1.775, -0.01), (0.235, 0.025, 0.255), c(30, 24, 20), malla="casco_ala"))
     elif ap.gorra is not None:
-        p.append(pieza((0, 1.755, -0.005), (0.23, 0.07, 0.25), ap.gorra))
-        p.append(pieza((0, 1.735, 0.16), (0.2, 0.02, 0.11), ap.gorra))
+        p.append(pieza((0, 1.755, -0.005), (0.23, 0.07, 0.25), ap.gorra, malla="gorra"))
+        p.append(pieza((0, 1.735, 0.16), (0.2, 0.02, 0.11), ap.gorra, malla="visera"))
     else:
-        p.append(pieza((0, 1.74, -0.01), (0.22, 0.05, 0.24), ap.pelo))
+        p.append(pieza((0, 1.74, -0.01), (0.22, 0.05, 0.24), ap.pelo, malla="pelo"))
     if ap.paliacate is not None:
-        p.append(pieza((0, 1.57, 0.1), (0.22, 0.1, 0.04), ap.paliacate))
+        if mallas.ACTIVO:
+            p.append(pieza((0, 1.6, 0.118), (0.235, 0.07, 0.07), ap.paliacate, malla="paliacate"))
+        else:
+            p.append(pieza((0, 1.57, 0.1), (0.22, 0.1, 0.04), ap.paliacate))
     return {"torso": torso, "cabeza": p}
 
 
 def partes_pierna(ap):
-    return [pieza((0, -0.42, 0), (0.16, 0.82, 0.18), ap.pantalon),
-            pieza((0, -0.86, 0.035), (0.17, 0.12, 0.27), ap.botas)]
+    return [pieza((0, -0.42, 0), (0.16, 0.82, 0.18), ap.pantalon, malla="pierna"),
+            pieza((0, -0.86, 0.035), (0.17, 0.12, 0.27), ap.botas, malla="bota")]
 
 
 def _f_cuchillo_cocina():
@@ -465,16 +508,16 @@ def partes_brazos(ap, modelo, primera=False):
         # brazos caidos (civiles) o manos atadas a la espalda (rehenes)
         z = -0.12 if modelo == "atado" else 0.02
         g = {"brazo_d": [segmento((-0.21, 0, 0), (-0.23, -0.5, z), 0.11, manga),
-                         pieza((-0.22 if modelo == "manos" else -0.08, -0.56, z), (0.08, 0.1, 0.07), ap.piel)],
+                         pieza((-0.22 if modelo == "manos" else -0.08, -0.56, z), (0.08, 0.1, 0.07), ap.piel, malla="mano")],
              "brazo_i": [segmento((0.21, 0, 0), (0.23, -0.5, z), 0.11, manga),
-                         pieza((0.22 if modelo == "manos" else 0.08, -0.56, z), (0.08, 0.1, 0.07), ap.piel)],
+                         pieza((0.22 if modelo == "manos" else 0.08, -0.56, z), (0.08, 0.1, 0.07), ap.piel, malla="mano")],
              "arma": []}
         return g, (0, 0, 0.3), (0, 0, 0.3)
     if modelo == "rendido":
         g = {"brazo_d": [segmento((-0.21, 0, 0), (-0.25, 0.5, 0.06), 0.11, manga),
-                         pieza((-0.25, 0.55, 0.06), (0.08, 0.1, 0.06), ap.piel)],
+                         pieza((-0.25, 0.55, 0.06), (0.08, 0.1, 0.06), ap.piel, malla="mano")],
              "brazo_i": [segmento((0.21, 0, 0), (0.25, 0.5, 0.06), 0.11, manga),
-                         pieza((0.25, 0.55, 0.06), (0.08, 0.1, 0.06), ap.piel)],
+                         pieza((0.25, 0.55, 0.06), (0.08, 0.1, 0.06), ap.piel, malla="mano")],
              "arma": []}
         return g, (0, 0, 0.3), (0, 0, 0.3)
     if modelo == "arrestado":
@@ -485,31 +528,30 @@ def partes_brazos(ap, modelo, primera=False):
     if modelo == "garras":
         # brazos estirados hacia adelante, como en las peliculas
         g = {"brazo_d": [segmento((-0.21, 0, 0), (-0.2, -0.05, 0.55), 0.11, manga),
-                         pieza((-0.2, -0.06, 0.6), (0.08, 0.06, 0.12), ap.piel)],
+                         pieza((-0.2, -0.06, 0.6), (0.08, 0.06, 0.12), ap.piel, malla="mano")],
              "brazo_i": [segmento((0.21, 0, 0), (0.22, 0.02, 0.52), 0.105, manga),
-                         pieza((0.22, 0.01, 0.57), (0.08, 0.06, 0.12), ap.piel)],
+                         pieza((0.22, 0.01, 0.57), (0.08, 0.06, 0.12), ap.piel, malla="mano")],
              "arma": []}
         if primera:
             g = {"brazo_d": [], "brazo_i": [], "arma": []}
         return g, (0, 0, 0.6), (0, 0, 0.6)
     if modelo == "cuchillo" or modelo in FORMAS_MELEE:
-        hoja = FORMAS_MELEE[modelo]() if modelo in FORMAS_MELEE else \
-            [pieza((0, 0.0, 0.08), (0.02, 0.03, 0.1), NEGRO), pieza((0, 0.01, 0.2), (0.01, 0.035, 0.16), c(190, 192, 196))]
+        hoja = piezas_arma(modelo)
         W = T(-0.06, -0.08, 0.42)
         mano_d = (W @ np.array((0, -0.02, 0.0, 1), dtype="f4"))[:3]
         if primera:
             bd = segmento(mano_d + np.array((-0.05, -0.13, -0.26), dtype="f4"), mano_d, 0.085, manga)
         else:
             bd = segmento((-0.21, 0.0, 0.0), mano_d, 0.11, manga)
-        g = {"brazo_d": [bd, pieza(mano_d, (0.08, 0.09, 0.1), ap.guantes)],
+        g = {"brazo_d": [bd, pieza(mano_d, (0.08, 0.09, 0.1), ap.guantes, malla="mano")],
              "brazo_i": [] if primera else [segmento((0.21, 0, 0), (0.28, -0.45, 0.05), 0.105, manga)],
              "arma": transformar(W, hoja)}
         return g, (W @ np.array((0, 0, 0.3, 1), dtype="f4"))[:3], (0, 0.05, 0.3)
     if modelo == "tendido":
         g = {"brazo_d": [segmento((-0.21, 0, 0), (-0.3, -0.5, 0.08), 0.11, manga),
-                         pieza((-0.31, -0.55, 0.09), (0.08, 0.1, 0.08), ap.guantes)],
+                         pieza((-0.31, -0.55, 0.09), (0.08, 0.1, 0.08), ap.guantes, malla="mano")],
              "brazo_i": [segmento((0.21, 0, 0), (0.34, -0.45, -0.05), 0.105, manga),
-                         pieza((0.35, -0.5, -0.06), (0.08, 0.1, 0.08), ap.guantes)],
+                         pieza((0.35, -0.5, -0.06), (0.08, 0.1, 0.08), ap.guantes, malla="mano")],
              "arma": []}
         return g, (0, 0, 0.3), (0, 0, 0.3)
     info = MODELOS_ARMA[modelo]
@@ -518,7 +560,7 @@ def partes_brazos(ap, modelo, primera=False):
         W = T(-0.02, -0.06, 0.46)
     else:
         W = T(-0.1, -0.1, 0.27)
-    arma = transformar(W, info["piezas"])
+    arma = transformar(W, piezas_arma(modelo))
     mano_d = (W @ np.array((0, -0.04, 0.0, 1), dtype="f4"))[:3]
     mano_i = (W @ np.array((*info["mano"], 1), dtype="f4"))[:3]
     if modelo in ("pistola", "revolver"):
@@ -530,8 +572,8 @@ def partes_brazos(ap, modelo, primera=False):
     else:
         bd = segmento((-0.21, 0.0, 0.0), mano_d, 0.11, manga)
         bi = segmento((0.21, 0.0, 0.0), mano_i, 0.105, manga)
-    g = {"brazo_d": [bd, pieza(mano_d, (0.08, 0.09, 0.1), ap.guantes)],
-         "brazo_i": [bi, pieza(mano_i, (0.08, 0.08, 0.1), ap.guantes)],
+    g = {"brazo_d": [bd, pieza(mano_d, (0.08, 0.09, 0.1), ap.guantes, malla="mano")],
+         "brazo_i": [bi, pieza(mano_i, (0.08, 0.08, 0.1), ap.guantes, malla="mano")],
          "arma": arma}
     boca = (W @ np.array((*info["boca"], 1), dtype="f4"))[:3]
     mira = (W @ np.array((0, info["mira"], 0.1, 1), dtype="f4"))[:3]

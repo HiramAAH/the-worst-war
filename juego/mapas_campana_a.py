@@ -1478,7 +1478,7 @@ def nivel_cuartel():
                              (-136, -90, -112, -70), (-140, -100, -30, 0), (-34, -8, -110, -72), (-10, 16, -118, -96),
                              (-46, -34, -110, -100)], x, x, z, z, 3.0)
                      or float(_dist_segs(np.array([x]), np.array([z]), segs)[0][0]) < 7)
-        if libre and len(k.cajas) < 6200:
+        if libre and k.contar() < 6200:
             if k.rng.random() < 0.55:
                 k.arbol(x, z, alt(x, z), k.rng.uniform(5, 8), verdes=((84, 110, 56), (96, 118, 60), (72, 100, 50)))
             elif k.rng.random() < 0.5:
@@ -1977,7 +1977,7 @@ def nivel_selva():
     pts = pts[ok]
     presupuesto = 6950
     i = 0
-    while len(k.cajas) < presupuesto - 6 and i < len(pts):
+    while k.contar() < presupuesto - 6 and i < len(pts):
         x, z = float(pts[i, 0]), float(pts[i, 1])
         y = alt(x, z)
         r = k.rng.random()
@@ -2382,7 +2382,7 @@ def nivel_barranca():
     ok &= np.hypot(px_ - BARR[0], pz_ - BARR[1]) > 7
     pts = pts[ok]
     i = 0
-    while len(k.cajas) < 6930 and i < len(pts):
+    while k.contar() < 6930 and i < len(pts):
         x, z = float(pts[i, 0]), float(pts[i, 1])
         y = alt(x, z)
         r = k.rng.random()

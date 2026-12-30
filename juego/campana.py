@@ -1247,31 +1247,140 @@ class PartidaCampana(Partida):
         if isinstance(ruta, str) and ruta in camp.get("rutas", {}):
             return [tuple(p) for p in camp["rutas"][ruta]]
         claves = cv.get("por") or [cv.get("desde", "base"), cv.get("hasta", "base")]
-        pts = []
-        libre = self.nav.libre_vehiculos()
+        nav = self.nav
+        # margen amplio para el ancho del humvee; si no hay paso, el margen minimo
+        rejillas = [nav.libre_vehiculos(max(1, int(math.ceil(1.3 / nav.celda)))), nav.libre_vehiculos(1)]
         x, z, _ = self.punto(claves[0])
-        pts.append((x, z))
+        pts = []
         for k in claves[1:]:
             hx, hz, _ = self.punto(k)
-            campo = self.nav.campo(hx, hz, libre=libre)
-            for _ in range(400):
-                res = self.nav.siguiente(campo, x, z, pasos=10)
-                if res is None:
+            tramo = None
+            for libre in rejillas:
+                tramo = self._tramo_vehiculo(x, z, hx, hz, libre)
+                if tramo is not None:
                     break
-                (nx, nz), resta = res
-                if math.hypot(nx - x, nz - z) < 0.5:
+            if tramo is None:
+                tramo = ([(hx, hz)], False)
+            seg, movido = tramo
+            if not pts:
+                pts.append(seg[0] if movido else (x, z))
+            pts.extend(seg[1:] if movido else seg)
+            x, z = pts[-1]
+        # sin puntos repetidos
+        limpia = [pts[0]]
+        for p in pts[1:]:
+            if math.hypot(p[0] - limpia[-1][0], p[1] - limpia[-1][1]) > 0.5:
+                limpia.append(p)
+        return limpia
+
+    def _tramo_vehiculo(self, x, z, hx, hz, libre):
+        """Camino para vehiculos de (x, z) a (hx, hz). Devuelve (puntos, movido) o None si no llega.
+        movido=True si el inicio estaba bloqueado y el primer punto es la celda libre mas cercana."""
+        nav = self.nav
+        campo = nav.campo(hx, hz, libre=libre)
+        pts = []
+        movido = False
+        W = nav.W
+        i0, j0 = nav.a_celda(x, z)
+        if not (0 <= i0 < nav.nx and 0 <= j0 < nav.nz) or campo[(j0 + 1) * W + i0 + 1] < 0:
+            mejor = None
+            for r in range(1, 60):
+                for di in range(-r, r + 1):
+                    for dj in range(-r, r + 1):
+                        if max(abs(di), abs(dj)) != r:
+                            continue
+                        i, j = i0 + di, j0 + dj
+                        if 0 <= i < nav.nx and 0 <= j < nav.nz and campo[(j + 1) * W + i + 1] >= 0:
+                            d = di * di + dj * dj
+                            if mejor is None or d < mejor[0]:
+                                mejor = (d, i, j)
+                if mejor is not None:
                     break
-                x, z = nx, nz
-                pts.append((x, z))
-                if resta < 6:
-                    break
+            if mejor is None:
+                return None
+            x, z = nav.centro(mejor[1], mejor[2])
+            movido = True
+        pts.append((x, z))
+        for _ in range(600):
+            res = nav.siguiente(campo, x, z, pasos=10)
+            if res is None:
+                break
+            (nx, nz), resta = res
+            if math.hypot(nx - x, nz - z) < 0.5:
+                break
+            x, z = nx, nz
+            pts.append((x, z))
+            if resta < 6:
+                break
+        if math.hypot(x - hx, z - hz) > 14:
+            return None
+        # el destino exacto puede estar dentro de un obstaculo (un kiosco, una fuente): solo si hay paso
+        if nav.linea_libre(x, z, hx, hz):
             pts.append((hx, hz))
-        return pts
+        return pts, movido
+
+    # radio (m) del corredor que se despeja a cada lado de la ruta del convoy
+    CORREDOR = 2.4
+
+    def _despejar_ruta(self, ruta):
+        """Quita postes, autos quemados, basura y barriles que estorban a los vehiculos sobre la ruta.
+        Nunca toca edificios ni muros (objetos grandes). Devuelve cuantas cajas quito."""
+        n = self.nivel
+        cajas = n.cajas
+        if len(ruta) < 2 or not cajas:
+            return 0
+        C = np.array([c.c for c in cajas], dtype="f8")
+        Tm = np.array([c.t for c in cajas], dtype="f8")
+        yaw = np.array([c.yaw or 0.0 for c in cajas], dtype="f8")
+        ca, sa = np.abs(np.cos(yaw)), np.abs(np.sin(yaw))
+        h = np.stack([ca * Tm[:, 0] / 2 + sa * Tm[:, 2] / 2, Tm[:, 1] / 2, sa * Tm[:, 0] / 2 + ca * Tm[:, 2] / 2], 1)
+        mins, maxs = C - h, C + h
+        pequena = (np.maximum(Tm[:, 0], Tm[:, 2]) <= 7.5) & (Tm[:, 1] <= 9.5) & (Tm[:, 1] > 0.2)
+        solida = np.array([bool(c.solida) for c in cajas])
+        cand = np.nonzero(pequena & solida)[0]
+        if not len(cand):
+            return 0
+        quitar = np.zeros(len(cajas), dtype=bool)
+        r = self.CORREDOR
+        for k in range(len(ruta) - 1):
+            (ax, az), (bx, bz) = ruta[k], ruta[k + 1]
+            seg = math.hypot(bx - ax, bz - az)
+            m = max(1, int(seg / 0.6))
+            for s in range(m + 1):
+                x, z = ax + (bx - ax) * s / m, az + (bz - az) * s / m
+                y = self.fis.altura(x, z)
+                mn, mx = mins[cand], maxs[cand]
+                cx = np.clip(x, mn[:, 0], mx[:, 0])
+                cz = np.clip(z, mn[:, 2], mx[:, 2])
+                g = ((cx - x) ** 2 + (cz - z) ** 2 < r * r) & (mn[:, 1] < y + 2.0) & (mx[:, 1] > y + 0.35)
+                quitar[cand[g]] = True
+        if not quitar.any():
+            return 0
+        # el resto del mismo objeto: ruedas, cabina, brazo y foco de la lampara, letreros...
+        for _ in range(2):
+            for q in np.nonzero(quitar)[0]:
+                pegada = ((mins[:, 0] <= maxs[q, 0] + 0.3) & (maxs[:, 0] >= mins[q, 0] - 0.3)
+                          & (mins[:, 2] <= maxs[q, 2] + 0.3) & (maxs[:, 2] >= mins[q, 2] - 0.3)
+                          & (mins[:, 1] <= maxs[q, 1] + 0.3) & (maxs[:, 1] >= mins[q, 1] - 0.3) & pequena)
+                quitar |= pegada
+        quitadas = np.nonzero(quitar)[0]
+        centros = C[quitadas]
+        n.cajas = [c for k, c in enumerate(cajas) if not quitar[k]]
+
+        def cerca(pos, radio=2.5):
+            d = (centros[:, 0] - pos[0]) ** 2 + (centros[:, 2] - pos[2]) ** 2
+            return bool((d < radio * radio).any())
+
+        n.fuegos = [f for f in n.fuegos if not cerca(f[0])]
+        n.luces = [lz for lz in n.luces if not cerca(lz[0], 1.5)]
+        self._reconstruir_mundo()
+        return len(quitadas)
 
     def _crear_convoy(self, cv):
         ruta = self._ruta_convoy(cv)
         if len(ruta) < 2:
             return
+        self.despejadas = self._despejar_ruta(ruta)
         n = cv.get("n", 3)
         vs = []
 

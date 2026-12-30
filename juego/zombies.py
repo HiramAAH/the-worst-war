@@ -10,9 +10,10 @@ import pygame
 from .armas import ARMAS, Arma
 from .config import MILITARES, NARCOS
 from .efectos import TRANSPARENTE
+from . import mallas
 from .gore import SANGRE_COL
 from .mat import Ry, S, T, a_columnas, normalizar
-from .modelos import MODELOS_ARMA, empaquetar, pieza
+from .modelos import MODELOS_ARMA, empaquetar, pieza, piezas_arma
 from .partida import Partida
 from .personaje import APELLIDOS, Soldado
 from . import ia
@@ -1440,11 +1441,11 @@ class PartidaZombies(Partida):
         info = MODELOS_ARMA.get(clave)
         if info is None:
             return
-        M, C = empaquetar(info["piezas"])
+        M, C = empaquetar(piezas_arma(clave))
         G = (T(*pos) @ Ry(yaw + self.tiempo * 0.0) @ S(1.6, 1.6, 1.6)).astype("f4")
         Ms.append(G @ M)
         C = C.copy()
-        C[:, 3] = np.maximum(C[:, 3], 0.25)
+        mallas.emis_minimo(C, 0.25)
         Cs.append(C)
 
     def _mallas_mision(self, caja):

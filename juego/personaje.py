@@ -4,6 +4,7 @@ import random
 
 import numpy as np
 
+from . import mallas, mallas_cuerpo
 from .armas import ARMAS, Arma
 from .config import MILITARES
 from .mat import Rx, Ry, S, T, direccion
@@ -24,6 +25,8 @@ ALIAS = ["El Güero", "El Flaco", "El Gordo", "El Toro", "El Tigre", "El Zurdo",
          "El Pájaro", "El Oso", "El Muerto"]
 
 SOMBRA = (np.array([S(0.7, 0.01, 0.7)], dtype="f4"), np.array([(0.02, 0.02, 0.02, 0.0)], dtype="f4"))
+SOMBRA_HD = (np.array([S(0.62, 0.01, 0.62)], dtype="f4"),
+             np.array([mallas.color((0.03, 0.03, 0.03), 0.0, mallas_cuerpo.TIPOS["disco"])], dtype="f4"))
 CARNE = (0.45, 0.05, 0.04)
 HUESO = (0.85, 0.8, 0.72)
 
@@ -442,8 +445,9 @@ class Soldado:
             Cs.append(np.array([(0.25 + 0.15 * (k % 3) * 0.3, 0.01, 0.01, 0.0)
                                 for k in range(len(self.heridas))], dtype="f4"))
         if self.vivo and not self.tendido:
-            Ms.append(T(self.x, self.y + 0.015, self.z) @ SOMBRA[0])
-            Cs.append(SOMBRA[1])
+            som = SOMBRA_HD if mallas.ACTIVO else SOMBRA
+            Ms.append(T(self.x, self.y + 0.015, self.z) @ som[0])
+            Cs.append(som[1])
         return np.concatenate(Ms), np.concatenate(Cs)
 
     def grupo_local(self, nombre):

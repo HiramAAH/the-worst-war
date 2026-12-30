@@ -6,7 +6,7 @@ import sys
 
 import pygame
 
-from juego import perfiles
+from juego import mallas, perfiles
 from juego.audio import Audio
 from juego.config import ALTO, ANCHO, FPS_MAX
 from juego.hud import Hud
@@ -85,6 +85,8 @@ class App:
             c["arma"] = aj["arma"]
         c["cabezones"] = bool(aj.get("cabezones", False))
         c["terror"] = bool(aj.get("terror", False))
+        c["graficos"] = "clasico" if aj.get("graficos") == "clasico" else "detallado"
+        mallas.ACTIVO = c["graficos"] == "detallado"
         c["progreso"] = cargar_progreso()
         c["dif_campana"] = c["progreso"].get("dificultad", 1)
         c["mision"] = min(c["progreso"]["desbloqueada"], len(MISIONES) - 1)
@@ -353,6 +355,14 @@ class App:
                     perfiles.guardar_ajustes(self.cfg)
                     self.audio.reproducir("terror_metal" if self.cfg["terror"] else "vacio", None, 0.8)
                     self.avisar("MODO TERROR ACTIVADO" if self.cfg["terror"] else "Modo terror desactivado")
+                    self._preparar_menu()
+                    return True
+                if k == pygame.K_F5:
+                    det = self.cfg.get("graficos", "detallado") != "detallado"
+                    self.cfg["graficos"] = "detallado" if det else "clasico"
+                    mallas.ACTIVO = det
+                    perfiles.guardar_ajustes(self.cfg)
+                    self.avisar("GRÁFICOS: DETALLADO" if det else "GRÁFICOS: CLÁSICO (cajas)")
                     self._preparar_menu()
                     return True
                 if k == pygame.K_F3 and perfiles.ACTUAL:

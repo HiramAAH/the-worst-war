@@ -19,6 +19,7 @@ from .personaje import ALIAS, APELLIDOS, CARNE, HUESO, PUNTO_CHORRO, Soldado
 from . import personaje as _personaje
 from . import secretos
 from . import terror
+from . import mallas, mallas_escenario
 from .render import malla_cajas, malla_terreno
 from .roles import NOMBRE_ROL, asignar_roles
 
@@ -57,6 +58,10 @@ class Barril:
         self.centro = np.array(c, "f8")
         self.M = (T(*c) @ S(*t)).astype("f4") @ _BARRIL[0]
         self.C = _BARRIL[1].copy()
+        if mallas.ACTIVO:
+            # barril detallado (costillas y tapa) con la etiqueta de peligro encima
+            self.C[0] = mallas.color(self.C[0, :3], 0.0, mallas_escenario.tipo("barril"))
+            self.M, self.C = self.M[[0, 3]], self.C[[0, 3]]
 
 
 class Partida(ModoGuerra):
@@ -1879,6 +1884,18 @@ class Partida(ModoGuerra):
             linterna=1.0 if (self.linterna and not orbita and self.jugador.vivo) else 0.0,
             luz_pos=luz_pos, luz_color=luz_col, nluces=nl, cajas=cajas,
             opacas=np.concatenate(opacas) if opacas else None, transparentes=self.part.datos(True), vm=vm))
+
+    def _reconstruir_mundo(self):
+        """Rehace fisica, navegacion y malla despues de quitar cajas del nivel."""
+        n = self.nivel
+        self.fis = Fisica(n.cajas, n.terreno, n.limites, n.suelo_color)
+        self.nav = Navegacion(self.fis, n.limites, n.celda_nav)
+        partes = [malla_cajas([c for c in n.cajas if not c.dinamica and c.grupo is None])]
+        if n.terreno is not None:
+            partes.append(malla_terreno(n.terreno, n.color_terreno))
+        self.malla = np.concatenate(partes)
+        self.barriles = [Barril(c) for c in n.cajas if c.dinamica and c.idx_fis >= 0]
+        self.barril_idx = {b.caja.idx_fis: b for b in self.barriles}
 
     def _escena_terror(self, orbita, e):
         return terror.escena(self, e, orbita) if self.terror else e

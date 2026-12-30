@@ -149,7 +149,14 @@ class Navegacion:
 
     # ------------------------------------------------------------------ campos de flujo
     def libre_vehiculos(self, radio_celdas=1):
-        """Rejilla con borde para vehiculos: obstaculos engordados."""
+        """Rejilla con borde para vehiculos: obstaculos engordados (una por radio, en cache)."""
+        cache = self.__dict__.setdefault("_libre_veh_r", {})
+        if radio_celdas not in cache:
+            self._libre_veh = None
+            cache[radio_celdas] = self._libre_vehiculos(radio_celdas)
+        return cache[radio_celdas]
+
+    def _libre_vehiculos(self, radio_celdas):
         if getattr(self, "_libre_veh", None) is None:
             b = self.bloq.copy()
             r = radio_celdas

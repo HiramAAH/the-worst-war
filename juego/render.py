@@ -12,6 +12,8 @@ import moderngl
 import numpy as np
 import pygame
 
+from . import mallas
+
 SOMBRA_RES = 1536
 SOMBRA_RADIO = 75.0      # media extension (m) de la caja de sombras
 SOMBRA_PROF = 260.0      # media profundidad (m) a lo largo del sol
@@ -188,6 +190,7 @@ uniform float u_vm;
 invariant gl_Position;
 in vec3 in_pos;
 in vec3 in_normal;
+in vec3 in_vcol;
 in mat4 in_model;
 in vec4 in_color;
 out vec3 v_pos;
@@ -197,8 +200,11 @@ out float v_emis;
 void main() {
     vec4 w = in_model * vec4(in_pos, 1.0);
     v_pos = w.xyz;
-    v_normal = normalize(mat3(in_model) * in_normal);
-    v_color = vec4(in_color.rgb, 1.0);
+    mat3 m = mat3(in_model);
+    // normales con escala no uniforme: M * (n / s^2) equivale a la inversa transpuesta para M = R*S
+    vec3 s2 = max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), vec3(1e-8));
+    v_normal = normalize(m * (in_normal / s2));
+    v_color = vec4(in_color.rgb * in_vcol, 1.0);
     v_emis = in_color.a;
     gl_Position = u_vp * w;
     if (u_vm > 0.5) gl_Position.z = gl_Position.z * 0.05 - 0.95 * gl_Position.w;
@@ -574,7 +580,28 @@ CUBO = _cubo()
 
 
 def malla_cajas(cajas):
-    """Hornea una lista de cajas estaticas en un solo arreglo de vertices (pos, normal, color, emis)."""
+    """Hornea una lista de cajas estaticas en un solo arreglo de vertices (pos, normal, color, emis).
+
+    Con graficos detallados: las cajas con `malla` se sustituyen por su malla (unitaria escalada a la caja,
+    o local colocada en `origen`), las `ocultas` no se dibujan y las paredes llevan oclusion en la base."""
+    det = mallas.ACTIVO
+    visibles = [c for c in cajas if not (det and getattr(c, "oculta", False))]
+    simples = [c for c in visibles if not (det and getattr(c, "malla", 0))]
+    partes = [_hornear_cubos(simples, det)]
+    if det:
+        grupos = {}
+        for c in visibles:
+            if getattr(c, "malla", 0):
+                grupos.setdefault(c.malla, []).append(c)
+        for t, grupo in grupos.items():
+            partes.append(_hornear_malla(t, grupo))
+    partes = [p for p in partes if len(p)]
+    if not partes:
+        return np.zeros((0, 10), dtype="f4")
+    return np.concatenate(partes).astype("f4")
+
+
+def _hornear_cubos(cajas, oclusion):
     if not cajas:
         return np.zeros((0, 10), dtype="f4")
     n = len(cajas)
@@ -593,7 +620,45 @@ def malla_cajas(cajas):
                     np.broadcast_to(N[None, :, 1], (n, 36)),
                     -sy * N[None, :, 0] + cy * N[None, :, 2]], axis=-1)
     colores = np.broadcast_to(col[:, None, :], (n, 36, 3))
+    if oclusion:
+        # base de muros y objetos altos mas oscura (oclusion/suciedad), sin costo de geometria
+        ao = 0.24 * np.clip((tam[:, 1] - 0.3) / 1.2, 0.0, 1.0) * (emis < 0.5)
+        abajo = (V[:, 1] < 0)[None, :]
+        lado = (np.abs(N[:, 1]) < 0.5)[None, :]
+        f = 1.0 - ao[:, None] * (abajo & lado)
+        colores = colores * f[..., None]
     em = np.broadcast_to(emis[:, None, None], (n, 36, 1))
+    return np.concatenate([pos, nor, colores, em], axis=-1).reshape(-1, 10).astype("f4")
+
+
+def _hornear_malla(t, cajas):
+    d = mallas.datos(t)
+    if len(d) == 0:
+        return np.zeros((0, 10), dtype="f4")
+    V, N, VC = d[:, :3], d[:, 3:6], d[:, 6:9]
+    n, k = len(cajas), len(d)
+    col = np.array([c.color for c in cajas], dtype="f4")
+    emis = np.array([c.emis for c in cajas], dtype="f4")
+    yaw = np.array([c.yaw for c in cajas], dtype="f4")
+    local = cajas[0].origen is not None
+    if local:
+        C = np.array([c.origen for c in cajas], dtype="f4")
+        loc = np.broadcast_to(V[None], (n, k, 3))
+        nl = np.broadcast_to(N[None], (n, k, 3))
+    else:
+        C = np.array([c.c for c in cajas], dtype="f4")
+        tam = np.maximum(np.array([c.t for c in cajas], dtype="f4"), 1e-4)
+        loc = V[None, :, :] * tam[:, None, :]
+        nl = N[None, :, :] / tam[:, None, :]
+        nl = nl / np.maximum(np.linalg.norm(nl, axis=-1, keepdims=True), 1e-9)
+    cy, sy = np.cos(yaw)[:, None], np.sin(yaw)[:, None]
+    pos = np.stack([cy * loc[..., 0] + sy * loc[..., 2] + C[:, 0:1],
+                    loc[..., 1] + C[:, 1:2],
+                    -sy * loc[..., 0] + cy * loc[..., 2] + C[:, 2:3]], axis=-1)
+    nor = np.stack([cy * nl[..., 0] + sy * nl[..., 2], nl[..., 1],
+                    -sy * nl[..., 0] + cy * nl[..., 2]], axis=-1)
+    colores = col[:, None, :] * VC[None, :, :]
+    em = np.broadcast_to(emis[:, None, None], (n, k, 1))
     return np.concatenate([pos, nor, colores, em], axis=-1).reshape(-1, 10).astype("f4")
 
 
@@ -671,15 +736,21 @@ class Renderizador:
         self.mundo = (self.p_est, self.p_caja, self.p_part)
 
         self.vbo_cubo = ctx.buffer(CUBO.tobytes())
+        cubo9 = np.concatenate([CUBO, np.ones((len(CUBO), 3), "f4")], axis=1)
+        self.vbo_cubo9 = ctx.buffer(np.ascontiguousarray(cubo9, dtype="f4").tobytes())
+        self.tipos = {}          # tipo de malla -> recursos de GPU (ver _tipo)
         self.buf_cajas = ctx.buffer(reserve=80 * 4096, dynamic=True)
         self.buf_vm = ctx.buffer(reserve=80 * 256, dynamic=True)
         self.buf_part = ctx.buffer(reserve=44 * 8192, dynamic=True)
         self.buf_trans = ctx.buffer(reserve=44 * 4096, dynamic=True)
         cubo = (self.vbo_cubo, "3f 3f", "in_pos", "in_normal")
+        cubo9 = (self.vbo_cubo9, "3f 3f 3f", "in_pos", "in_normal", "in_vcol")
         inst = (self.buf_cajas, "16f 4f/i", "in_model", "in_color")
-        self.vao_cajas = ctx.vertex_array(self.p_caja, [cubo, inst])
-        self.vao_s_cajas = ctx.vertex_array(self.p_s_caja, [(self.vbo_cubo, "3f 12x", "in_pos"), inst])
-        self.vao_vm = ctx.vertex_array(self.p_caja, [cubo, (self.buf_vm, "16f 4f/i", "in_model", "in_color")])
+        self.vao_cajas = ctx.vertex_array(self.p_caja, [cubo9, inst])
+        self.vao_s_cajas = ctx.vertex_array(self.p_s_caja, [(self.vbo_cubo9, "3f 24x", "in_pos"), inst])
+        self.vao_vm = ctx.vertex_array(self.p_caja, [cubo9, (self.buf_vm, "16f 4f/i", "in_model", "in_color")])
+        self.tipos[0] = dict(n=36, buf=self.buf_cajas, vao=self.vao_cajas, vao_s=self.vao_s_cajas,
+                             buf_vm=self.buf_vm, vao_vm=self.vao_vm)
         fmt_p = "3f 3f 4f 1f/i"
         attrs_p = ("in_offset", "in_scale", "in_color", "in_emis")
         self.vao_part = ctx.vertex_array(self.p_part, [cubo, (self.buf_part, fmt_p, *attrs_p)])
@@ -832,6 +903,62 @@ class Renderizador:
             self._u(prog, "u_" + k, v)
         vao.render(moderngl.TRIANGLE_STRIP)
 
+    def _tipo(self, t):
+        """Recursos de una malla detallada: VBO propio + buffers de instancias (mundo y viewmodel)."""
+        r = self.tipos.get(t)
+        if r is None:
+            ctx = self.ctx
+            v = mallas.datos(t)
+            vbo = ctx.buffer(v.tobytes())
+            buf = ctx.buffer(reserve=80 * 64, dynamic=True)
+            buf_vm = ctx.buffer(reserve=80 * 16, dynamic=True)
+            geo = (vbo, "3f 3f 3f", "in_pos", "in_normal", "in_vcol")
+            r = dict(n=len(v), vbo=vbo, buf=buf, buf_vm=buf_vm,
+                     vao=ctx.vertex_array(self.p_caja, [geo, (buf, "16f 4f/i", "in_model", "in_color")]),
+                     vao_s=ctx.vertex_array(self.p_s_caja, [(vbo, "3f 24x", "in_pos"),
+                                                            (buf, "16f 4f/i", "in_model", "in_color")]),
+                     vao_vm=ctx.vertex_array(self.p_caja, [geo, (buf_vm, "16f 4f/i", "in_model", "in_color")]))
+            self.tipos[t] = r
+        return r
+
+    @staticmethod
+    def _partir(datos, cam=None):
+        """Separa las instancias por tipo de malla (codificado en el alfa: emisivo + BASE * tipo)."""
+        if datos is None or len(datos) == 0:
+            return []
+        datos = np.asarray(datos, dtype="f4")
+        a = datos[:, 19]
+        if not (a >= mallas.BASE - 1e-3).any():
+            return [(0, datos)]
+        tk, emis = mallas.separar(a)
+        datos = np.array(datos, dtype="f4")
+        datos[:, 19] = emis
+        if not mallas.ACTIVO:
+            return [(0, datos)]
+        if cam is not None and mallas.LOD:
+            tab = mallas.tabla_lod()
+            tk = np.minimum(tk, len(tab) - 1)
+            d2 = ((datos[:, 12:15] - np.asarray(cam, dtype="f4")) ** 2).sum(axis=1)
+            lejos = d2 > mallas.LOD_DIST ** 2
+            tk = np.where(lejos, tab[tk], tk)
+        orden = np.argsort(tk, kind="stable")
+        tk = tk[orden]
+        datos = datos[orden]
+        cortes = np.flatnonzero(np.diff(tk)) + 1
+        ini = np.concatenate([[0], cortes])
+        fin = np.concatenate([cortes, [len(tk)]])
+        return [(int(tk[a]), datos[a:b]) for a, b in zip(ini, fin)]
+
+    def _subir_tipos(self, datos, vm=False, cam=None):
+        """Sube las instancias de cada tipo a su buffer. Devuelve [(recursos, n)]."""
+        lotes = []
+        for t, d in self._partir(datos, cam):
+            r = self._tipo(t)
+            n = self._subir(r["buf_vm" if vm else "buf"], d)
+            if n:
+                lotes.append((r, n))
+        return lotes
+
     def dibujar(self, e):
         ctx = self.ctx
         t3 = lambda v: tuple(float(x) for x in v)
@@ -849,7 +976,7 @@ class Renderizador:
         fuerza = float(np.clip(elev / 0.08, 0.0, 1.0)) * (0.6 + 0.4 * dia)
         if not e.get("sombras", True) or float(np.max(sol_col)) < 0.004:
             fuerza = 0.0
-        n_cajas = self._subir(self.buf_cajas, e.get("cajas"))
+        lotes = self._subir_tipos(e.get("cajas"), cam=e["cam_pos"])
         smat = np.eye(4)
         if fuerza > 0.0:
             cam = np.asarray(e["cam_pos"], dtype="f8")
@@ -867,9 +994,10 @@ class Renderizador:
             if self.vao_s_est is not None:
                 self._matriz(self.p_s_est, "u_vp", M)
                 self.vao_s_est.render(moderngl.TRIANGLES)
-            if n_cajas:
+            if lotes:
                 self._matriz(self.p_s_caja, "u_vp", M)
-                self.vao_s_cajas.render(moderngl.TRIANGLES, instances=n_cajas)
+                for r, n in lotes:
+                    r["vao_s"].render(moderngl.TRIANGLES, instances=n)
             ctx.polygon_offset = (0.0, 0.0)
 
         # --- escena HDR ---
@@ -899,9 +1027,10 @@ class Renderizador:
         if self.vao_s_est is not None:
             self._matriz(self.p_s_est, "u_vp", e["vp"])
             self.vao_s_est.render(moderngl.TRIANGLES)
-        if n_cajas:
+        if lotes:
             self._matriz(self.p_s_caja, "u_vp", e["vp"])
-            self.vao_s_cajas.render(moderngl.TRIANGLES, instances=n_cajas)
+            for r, n in lotes:
+                r["vao_s"].render(moderngl.TRIANGLES, instances=n)
         self.fbo_hdr.color_mask = (True, True, True, True)
         self.fbo_hdr.use()
         for p in self.mundo:
@@ -912,8 +1041,8 @@ class Renderizador:
         self.fbo_hdr.depth_mask = False
         if self.vao_est is not None:
             self.vao_est.render(moderngl.TRIANGLES)
-        if n_cajas:
-            self.vao_cajas.render(moderngl.TRIANGLES, instances=n_cajas)
+        for r, n in lotes:
+            r["vao"].render(moderngl.TRIANGLES, instances=n)
         self.fbo_hdr.depth_mask = True
         ctx.depth_func = "<"
         self._instancias(self.buf_part, self.vao_part, e.get("opacas"))
@@ -943,7 +1072,8 @@ class Renderizador:
         if vm is not None and len(vm):
             self._matriz(self.p_caja, "u_vp", e["vp_vm"])
             self._u(self.p_caja, "u_vm", 1.0)
-            self._instancias(self.buf_vm, self.vao_vm, vm)
+            for r, n in self._subir_tipos(vm, vm=True):
+                r["vao_vm"].render(moderngl.TRIANGLES, instances=n)
             self._u(self.p_caja, "u_vm", 0.0)
 
         # --- bloom ---

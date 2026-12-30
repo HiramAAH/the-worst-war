@@ -4,6 +4,7 @@ import random
 
 import numpy as np
 
+from . import mallas, mallas_vehiculos
 from .armas import ARMAS, Arma
 from .mat import Rx, Ry, Rz, S, T
 from .modelos import empaquetar, pieza
@@ -81,6 +82,16 @@ TIPOS = {
                   (-0.45, 0.45, -0.8, "p")]),
 }
 QUEMADO = (36, 32, 28)
+
+
+def lods(clave):
+    """Funciones que dan las piezas de cajas (pintura, fijo, torreta) para el nivel de detalle lejano."""
+    t = TIPOS[clave]
+    cuerpo = [p for p in t["cuerpo"] if p[6] is None]
+    resto = [p for p in t["cuerpo"] if p[6] is not None and not p[7]]
+    return (lambda: _partes([(*p[:6], (255, 255, 255), 0) for p in cuerpo]),
+            lambda: _partes([(*p[:6], p[6], 0) for p in resto]),
+            lambda: _partes([(*p[:6], p[6], 0) for p in t["arma_t"]]))
 COLORES_TECNICA = [(150, 30, 30), (235, 235, 235), (40, 40, 45), (60, 90, 140), (200, 180, 60)]
 
 
@@ -130,6 +141,9 @@ class Vehiculo:
     # --------------------------------------------------------------- modelo
     def _construir(self, col, quemado=False):
         t = self.t
+        if mallas.ACTIVO and mallas_vehiculos.tiene(self.clave):
+            self._construir_hd(col, quemado)
+            return
         lista = []
         for p in t["cuerpo"]:
             c = p[6] if p[6] is not None else col
@@ -139,6 +153,16 @@ class Vehiculo:
         self.m_cuerpo = empaquetar(_partes(lista))
         arma = [(*p[:6], QUEMADO if quemado else p[6], 0) for p in t["arma_t"]]
         self.m_arma = empaquetar(_partes(arma)) if arma else None
+
+    def _construir_hd(self, col, quemado):
+        """Carroceria y torreta detalladas (mallas_vehiculos); los faros siguen siendo cajas emisivas."""
+        t = self.t
+        luces = [p for p in t["cuerpo"] if p[7]]
+        base = _c(QUEMADO if quemado else col)
+        piezas_c, piezas_t = mallas_vehiculos.piezas(self.clave, base, quemado, *lods(self.clave))
+        luz = [(*p[:6], QUEMADO if quemado else p[6], 0 if quemado else p[7]) for p in luces]
+        self.m_cuerpo = empaquetar(piezas_c + _partes(luz))
+        self.m_arma = empaquetar(piezas_t) if piezas_t else None
 
     @property
     def equipo(self):
